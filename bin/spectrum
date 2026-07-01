@@ -33,11 +33,14 @@ if (isset($options['help'])) {
 
     Usage:
       bin/spectrum [--rom=PATH] [--info]
+      bin/spectrum --boot [--frames=N]
       bin/spectrum --demo
 
     Options:
       --rom=PATH   Path to a 16 KB ROM image (default: roms/48.rom)
       --info       Load the ROM, print machine info, and exit
+      --boot       Boot the ROM through the frame loop and report (no display yet)
+      --frames=N   Frames to run with --boot (default 200; 50 = one second)
       --demo       Run a small Z80 program and trace it (no ROM needed)
       --help       Show this help
 
@@ -126,12 +129,37 @@ try {
 
 $spectrum->reset();
 
-// The full emulation loop (running the ROM to the © 1982 screen) needs the
-// display, keyboard and interrupts — Articles 4-7. Try `--demo` to watch the
-// Article 2 CPU core execute a program right now.
+// --- Article 4 deliverable: boot the real ROM through the frame loop -------
+if (isset($options['boot'])) {
+    $frames = is_string($options['frames'] ?? null) ? max(1, (int) $options['frames']) : 200;
+
+    $start = hrtime(true);
+    for ($i = 0; $i < $frames; $i++) {
+        $spectrum->runFrame();
+    }
+    $seconds = (hrtime(true) - $start) / 1e9;
+
+    $cpu = $spectrum->cpu;
+    $inMainLoop = $cpu->pc < 0x4000 && $cpu->iff1;
+
+    fwrite(STDOUT, sprintf("Booted the ROM for %d frames (%.2fs of your time, %.1fs Spectrum time).\n\n",
+        $frames, $seconds, $frames / 50));
+    fwrite(STDOUT, sprintf("  CPU        PC=%04X  SP=%04X  IM %d  interrupts %s\n",
+        $cpu->pc, $cpu->sp, $cpu->interruptMode, $cpu->iff1 ? 'enabled' : 'disabled'));
+    fwrite(STDOUT, sprintf("  Interrupts serviced   %d\n", $cpu->interruptsAccepted));
+    fwrite(STDOUT, sprintf("  ROM FRAMES counter    %d  (ticks once per 50 Hz interrupt)\n",
+        $spectrum->romFrameCounter()));
+    fwrite(STDOUT, sprintf("  Border colour         %d\n", $spectrum->ula->borderColour));
+    fwrite(STDOUT, sprintf("  P_RAMT (0x5CB4)       0x%04X  (should be 0xFFFF on a 48K)\n",
+        $spectrum->memory->peek(0x5CB4) | ($spectrum->memory->peek(0x5CB5) << 8)));
+    fwrite(STDOUT, sprintf("\n%s The screen is being drawn into RAM — Article 5 renders it.\n",
+        $inMainLoop ? 'The machine is alive and idling in the BASIC main loop.' : 'Still booting.'));
+    exit(0);
+}
+
 fwrite(STDOUT, "ZX Spectrum 48K — assembled and ROM loaded.\n");
 fwrite(STDOUT, sprintf("  ROM:  %s\n", $romPath));
 fwrite(STDOUT, sprintf("  Size: %d bytes\n", Memory::ROM_SIZE));
 fwrite(STDOUT, sprintf("  SHA1: %s\n", $spectrum->romSha1() ?? 'n/a'));
-fwrite(STDOUT, "\nThe CPU core runs now — try: bin/spectrum --demo\n");
+fwrite(STDOUT, "\nThe CPU runs now — try:  bin/spectrum --demo   or   bin/spectrum --boot\n");
 exit(0);

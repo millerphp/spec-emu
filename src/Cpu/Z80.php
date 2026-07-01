@@ -64,18 +64,35 @@ final class Z80
     /** The hidden WZ / MEMPTR register (undocumented-flag accuracy). */
     public int $memptr = 0x0000;
 
-    /** True after a HALT, until an interrupt wakes the CPU (Article 4). */
+    /** True after a HALT, until an interrupt wakes the CPU. */
     public bool $halted = false;
+
+    /**
+     * Set by the ULA (via the machine) when it asserts the 50 Hz interrupt.
+     * The CPU accepts it at the next instruction boundary if interrupts are
+     * enabled (IFF1) and we are not in the one-instruction shadow after EI.
+     */
+    public bool $interruptPending = false;
+
+    /** EI enables interrupts only *after* the following instruction. */
+    private bool $eiDelay = false;
 
     /** Total T-states (clock cycles) executed since power-on. */
     public int $tStates = 0;
 
     /**
-     * Optional I/O bus. Until Article 4 wires up the ULA there are no devices,
-     * so unclaimed input ports read as 0xFF (the idle bus) and writes vanish.
+     * Optional I/O bus. Until the ULA is wired up there are no devices, so
+     * unclaimed input ports read as 0xFF (the idle bus) and writes vanish.
      */
     private mixed $ioReadHandler = null;
     private mixed $ioWriteHandler = null;
+
+    /**
+     * Optional memory-contention hook: given the current T-state it returns
+     * how many extra T-states the ULA steals for an access to contended RAM
+     * (0x4000-0x7FFF). Null means no contention (e.g. the test harness).
+     */
+    private mixed $contentionHandler = null;
 
     /** @var list<int> */ private array $parity;
     /** @var list<int> */ private array $sz53;
@@ -118,6 +135,16 @@ final class Z80
         $this->ioWriteHandler = $write;
     }
 
+    /**
+     * Register the memory-contention hook.
+     *
+     * @param callable(int):int $handler Given the T-state, returns stall cycles.
+     */
+    public function setContentionHandler(callable $handler): void
+    {
+        $this->contentionHandler = $handler;
+    }
+
     public function reset(): void
     {
         $this->pc = 0x0000;
@@ -127,6 +154,8 @@ final class Z80
         $this->interruptMode = 0;
         $this->memptr = 0x0000;
         $this->halted = false;
+        $this->interruptPending = false;
+        $this->eiDelay = false;
         $this->tStates = 0;
     }
 
@@ -148,6 +177,12 @@ final class Z80
     {
         $start = $this->tStates;
 
+        if ($this->interruptPending && $this->iff1 && !$this->eiDelay) {
+            $this->acceptInterrupt();
+            return $this->tStates - $start;
+        }
+        $this->eiDelay = false;
+
         if ($this->halted) {
             $this->tStates += 4;
             $this->incR();
@@ -157,6 +192,33 @@ final class Z80
         $this->decode($this->fetchOpcode());
 
         return $this->tStates - $start;
+    }
+
+    /**
+     * Accept a maskable interrupt: disable further interrupts, wake from HALT,
+     * push PC and vector according to the interrupt mode. IM 0 and IM 1 both
+     * jump to 0x0038 (there is no external device to put an opcode on the bus).
+     */
+    /** Count of maskable interrupts accepted (diagnostics / tests). */
+    public int $interruptsAccepted = 0;
+
+    private function acceptInterrupt(): void
+    {
+        $this->interruptPending = false;
+        $this->interruptsAccepted++;
+        $this->halted = false;
+        $this->iff1 = $this->iff2 = false;
+        $this->incR();
+        $this->push16($this->pc);
+
+        if ($this->interruptMode === 2) {
+            $this->tStates += 7;
+            $this->pc = $this->loadWord(($this->i << 8) | 0xFF);
+        } else {
+            $this->tStates += 7;
+            $this->pc = 0x0038;
+        }
+        $this->memptr = $this->pc;
     }
 
     public function runUntilHalt(int $maxSteps = 5_000_000): int
@@ -173,8 +235,10 @@ final class Z80
 
     private function fetchOpcode(): int
     {
-        $opcode = $this->memory->peek($this->pc);
-        $this->pc = ($this->pc + 1) & 0xFFFF;
+        $addr = $this->pc;
+        $this->contend($addr);
+        $opcode = $this->memory->peek($addr);
+        $this->pc = ($addr + 1) & 0xFFFF;
         $this->tStates += 4;
         $this->incR();
 
@@ -183,8 +247,10 @@ final class Z80
 
     private function fetchByte(): int
     {
-        $byte = $this->memory->peek($this->pc);
-        $this->pc = ($this->pc + 1) & 0xFFFF;
+        $addr = $this->pc;
+        $this->contend($addr);
+        $byte = $this->memory->peek($addr);
+        $this->pc = ($addr + 1) & 0xFFFF;
         $this->tStates += 3;
 
         return $byte;
@@ -197,14 +263,28 @@ final class Z80
 
     private function readByte(int $addr): int
     {
+        $this->contend($addr);
         $this->tStates += 3;
         return $this->memory->peek($addr & 0xFFFF);
     }
 
     private function writeByte(int $addr, int $value): void
     {
+        $this->contend($addr);
         $this->tStates += 3;
         $this->memory->poke($addr & 0xFFFF, $value);
+    }
+
+    /**
+     * Apply ULA memory contention for an access to contended RAM. The 48K
+     * Spectrum shares the lower 16 KB (0x4000-0x7FFF) between the CPU and the
+     * ULA; while the ULA is drawing, it stalls the CPU for a few T-states.
+     */
+    private function contend(int $addr): void
+    {
+        if ($this->contentionHandler !== null && ($addr & 0xC000) === 0x4000) {
+            $this->tStates += ($this->contentionHandler)($this->tStates);
+        }
     }
 
     private function readPort(int $port): int
@@ -1392,6 +1472,9 @@ final class Z80
     private function setInterrupts(bool $enabled): void
     {
         $this->iff1 = $this->iff2 = $enabled;
+        if ($enabled) {
+            $this->eiDelay = true; // no interrupt until after the next instruction
+        }
     }
 
     // --- Small memory helpers (with MEMPTR side effects) -------------------

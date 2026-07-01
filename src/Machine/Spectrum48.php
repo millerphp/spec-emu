@@ -11,23 +11,31 @@ use PhpArch\Spectrum\Ula\Ula;
 use PhpArch\Spectrum\Video\TerminalRenderer;
 
 /**
- * The ZX Spectrum 48K as a whole — the object that wires the components
- * together and, eventually (Article 7), runs the emulation loop:
+ * The ZX Spectrum 48K as a whole — it wires the components together and runs
+ * the emulation, one frame at a time:
  *
  *     while (running):
+ *         assert the 50 Hz interrupt
  *         run the CPU for one 69888-T-state frame
- *         raise the 50 Hz interrupt
- *         render the display, poll the keyboard
+ *         (render the display, poll the keyboard — Articles 5-6)
  *
- * For Article 1 it does the honest minimum: assemble the parts and load a ROM.
+ * As of Article 4 the machine can boot the real ROM: the CPU services the
+ * ULA's interrupt, so the ROM's 50 Hz FRAMES counter ticks and it reaches the
+ * BASIC main loop — we just can't see the screen yet.
  */
 final class Spectrum48
 {
+    /** Address of the ROM's 3-byte FRAMES counter (interrupts since boot). */
+    public const int SYSVAR_FRAMES = 0x5C78;
+
     public readonly Memory $memory;
     public readonly Z80 $cpu;
     public readonly Ula $ula;
     public readonly TerminalRenderer $video;
     public readonly Keyboard $keyboard;
+
+    /** Frames emulated since the last reset. */
+    public int $frames = 0;
 
     private ?string $romSha1 = null;
 
@@ -35,16 +43,18 @@ final class Spectrum48
     {
         $this->memory   = new Memory();
         $this->cpu      = new Z80($this->memory);
-        $this->ula      = new Ula();
-        $this->video    = new TerminalRenderer();
         $this->keyboard = new Keyboard();
+        $this->ula      = new Ula($this->keyboard);
+        $this->video    = new TerminalRenderer();
+
+        // The ULA is the machine's I/O bus and the source of memory contention.
+        $this->cpu->setIoHandlers(
+            fn (int $port): int => $this->ula->readPort($port),
+            fn (int $port, int $value): null => $this->doWritePort($port, $value),
+        );
+        $this->cpu->setContentionHandler(fn (int $t): int => $this->ula->contention($t));
     }
 
-    /**
-     * Load a 16 KB ROM image from disk into the memory map.
-     *
-     * @throws \RuntimeException if the file cannot be read.
-     */
     public function loadRomFile(string $path): void
     {
         $image = @file_get_contents($path);
@@ -60,11 +70,42 @@ final class Spectrum48
     {
         $this->memory->reset();
         $this->cpu->reset();
+        $this->frames = 0;
     }
 
-    /** SHA-1 of the loaded ROM image, or null if none is loaded yet. */
+    /**
+     * Emulate exactly one 50 Hz frame: assert the interrupt at the top of the
+     * frame, run the CPU until the frame's T-states are used up, then carry the
+     * overshoot into the next frame so timing stays exact over the long run.
+     */
+    public function runFrame(): void
+    {
+        $this->cpu->interruptPending = true;
+
+        while ($this->cpu->tStates < Ula::TSTATES_PER_FRAME) {
+            $this->cpu->step();
+        }
+
+        $this->cpu->tStates -= Ula::TSTATES_PER_FRAME;
+        $this->frames++;
+    }
+
+    /** Value of the ROM's FRAMES counter — proof the interrupt is being served. */
+    public function romFrameCounter(): int
+    {
+        return $this->memory->peek(self::SYSVAR_FRAMES)
+            | ($this->memory->peek(self::SYSVAR_FRAMES + 1) << 8)
+            | ($this->memory->peek(self::SYSVAR_FRAMES + 2) << 16);
+    }
+
     public function romSha1(): ?string
     {
         return $this->romSha1;
+    }
+
+    private function doWritePort(int $port, int $value): null
+    {
+        $this->ula->writePort($port, $value);
+        return null;
     }
 }

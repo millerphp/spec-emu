@@ -31,6 +31,7 @@ stood at the end of any article.
 composer install
 composer test                       # run the test suite
 ./bin/spectrum --demo               # watch the Z80 core run a program
+./bin/spectrum --boot               # boot the real ROM (no display yet)
 ./bin/spectrum --rom=roms/48.rom --info
 ```
 
@@ -60,8 +61,8 @@ BASIC) is documented there and in `roms/README.md`.
 
 1. Architecture & scaffolding
 2. Z80 core I — fetch-decode-execute, T-state accounting
-3. **Z80 core II — full opcode set, conformance-tested** ← *you are here*
-4. Memory & the ULA — contended memory, the 50 Hz interrupt
+3. Z80 core II — full opcode set, conformance-tested
+4. **Memory & the ULA — contended memory, the 50 Hz interrupt** ← *you are here*
 5. The display — screen/attributes/FLASH/border, floating bus, terminal rendering
 6. The keyboard — the 8×5 matrix, raw terminal input
 7. Booting the ROM — the © 1982 screen, live Sinclair BASIC
