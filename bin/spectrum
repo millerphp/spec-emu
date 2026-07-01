@@ -39,7 +39,7 @@ if (isset($options['help'])) {
     Options:
       --rom=PATH   Path to a 16 KB ROM image (default: roms/48.rom)
       --info       Load the ROM, print machine info, and exit
-      --boot       Boot the ROM through the frame loop and report (no display yet)
+      --boot       Boot the ROM through the frame loop and show the screen
       --frames=N   Frames to run with --boot (default 200; 50 = one second)
       --demo       Run a small Z80 program and trace it (no ROM needed)
       --help       Show this help
@@ -142,6 +142,17 @@ if (isset($options['boot'])) {
     $cpu = $spectrum->cpu;
     $inMainLoop = $cpu->pc < 0x4000 && $cpu->iff1;
 
+    // Paint the screen the ROM has been drawing into RAM, at the correct 4:3
+    // aspect: full-resolution 256x96 half-blocks if the terminal is big enough,
+    // otherwise the downsampled 128x48 half-block view.
+    $columns = (int) @exec('tput cols 2>/dev/null') ?: ((int) getenv('COLUMNS') ?: 128);
+    $lines   = (int) @exec('tput lines 2>/dev/null') ?: ((int) getenv('LINES') ?: 50);
+    $usableRows = max(1, $lines - 8); // leave room for the summary below
+
+    fwrite(STDOUT, "\e[2J\e[H");
+    fwrite(STDOUT, $spectrum->video->renderFit($spectrum->memory, $spectrum->romFrameCounter(), $columns, $usableRows));
+    fwrite(STDOUT, "\n");
+
     fwrite(STDOUT, sprintf("Booted the ROM for %d frames (%.2fs of your time, %.1fs Spectrum time).\n\n",
         $frames, $seconds, $frames / 50));
     fwrite(STDOUT, sprintf("  CPU        PC=%04X  SP=%04X  IM %d  interrupts %s\n",
@@ -152,8 +163,11 @@ if (isset($options['boot'])) {
     fwrite(STDOUT, sprintf("  Border colour         %d\n", $spectrum->ula->borderColour));
     fwrite(STDOUT, sprintf("  P_RAMT (0x5CB4)       0x%04X  (should be 0xFFFF on a 48K)\n",
         $spectrum->memory->peek(0x5CB4) | ($spectrum->memory->peek(0x5CB5) << 8)));
-    fwrite(STDOUT, sprintf("\n%s The screen is being drawn into RAM — Article 5 renders it.\n",
-        $inMainLoop ? 'The machine is alive and idling in the BASIC main loop.' : 'Still booting.'));
+    $full = $columns >= \PhpArch\Spectrum\Video\TerminalRenderer::WIDTH && $usableRows >= 96;
+    $view = $full ? '256x96 full-resolution' : '128x48 downscaled';
+    fwrite(STDOUT, sprintf("\n%s (%s half-block view; terminal %dx%d.)\n",
+        $inMainLoop ? 'The machine is alive and idling in the BASIC main loop.' : 'Still booting.',
+        $view, $columns, $lines));
     exit(0);
 }
 

@@ -31,9 +31,15 @@ stood at the end of any article.
 composer install
 composer test                       # run the test suite
 ./bin/spectrum --demo               # watch the Z80 core run a program
-./bin/spectrum --boot               # boot the real ROM (no display yet)
+./bin/spectrum --boot               # boot the ROM and show the © 1982 screen
 ./bin/spectrum --rom=roms/48.rom --info
 ```
+
+`--boot` renders the screen in truecolor with half-block glyphs (`▀`), which
+keep the Spectrum's correct 4:3 aspect (a terminal cell is ~1:2, so one pixel
+wide × two tall per cell is square). It auto-fits: the full 256×96 view if the
+terminal is big enough, otherwise a 2:1-downsampled 128×48 view. Needs a
+**truecolor** terminal.
 
 ## Verifying the CPU
 
@@ -62,8 +68,8 @@ BASIC) is documented there and in `roms/README.md`.
 1. Architecture & scaffolding
 2. Z80 core I — fetch-decode-execute, T-state accounting
 3. Z80 core II — full opcode set, conformance-tested
-4. **Memory & the ULA — contended memory, the 50 Hz interrupt** ← *you are here*
-5. The display — screen/attributes/FLASH/border, floating bus, terminal rendering
+4. Memory & the ULA — contended memory, the 50 Hz interrupt
+5. **The display — screen/attributes/FLASH, truecolor terminal rendering** ← *you are here*
 6. The keyboard — the 8×5 matrix, raw terminal input
 7. Booting the ROM — the © 1982 screen, live Sinclair BASIC
 8. Beeper & sound

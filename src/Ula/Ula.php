@@ -92,7 +92,10 @@ final class Ula
             return $keys | 0xA0 | ($this->ear ? 0x40 : 0x00);
         }
 
-        return 0xFF; // unclaimed port; floating bus modelled in Article 5
+        // Unclaimed port. A few games read the "floating bus" here (the byte
+        // the ULA is fetching right now) for timing tricks; that refinement can
+        // be added later. For now it reads as the idle bus.
+        return 0xFF;
     }
 
     /** Write an I/O port. Even ports set the border colour and sound bits. */
