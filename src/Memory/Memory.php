@@ -27,7 +27,13 @@ final class Memory
     /** @var \SplFixedArray<int> */
     private \SplFixedArray $bytes;
 
-    public function __construct()
+    /**
+     * @param bool $protectRom When true (the real Spectrum), writes below
+     *   0x4000 are ignored. Set false for an all-RAM 64 KB space — needed to
+     *   run CP/M-style programs (e.g. the Z80 conformance test ROMs) that put
+     *   their stack and data in low memory.
+     */
+    public function __construct(private readonly bool $protectRom = true)
     {
         $this->bytes = new \SplFixedArray(self::SIZE);
         $this->reset();
@@ -63,6 +69,20 @@ final class Memory
         }
     }
 
+    /**
+     * Load raw bytes at an address, bypassing ROM write-protection. This is a
+     * loader — for snapshots, test programs and the like — not a CPU write, so
+     * unlike poke() it can populate the ROM region too. Bytes wrap at 64 KB.
+     */
+    public function load(int $addr, string $bytes): void
+    {
+        $addr &= 0xFFFF;
+        $length = strlen($bytes);
+        for ($i = 0; $i < $length; $i++) {
+            $this->bytes[($addr + $i) & 0xFFFF] = ord($bytes[$i]);
+        }
+    }
+
     /** Read one byte. The address wraps within the 64 KB space. */
     public function peek(int $addr): int
     {
@@ -73,7 +93,7 @@ final class Memory
     public function poke(int $addr, int $value): void
     {
         $addr &= 0xFFFF;
-        if ($addr < self::ROM_SIZE) {
+        if ($this->protectRom && $addr < self::ROM_SIZE) {
             return;
         }
         $this->bytes[$addr] = $value & 0xFF;

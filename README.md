@@ -30,8 +30,24 @@ stood at the end of any article.
 ```bash
 composer install
 composer test                       # run the test suite
+./bin/spectrum --demo               # watch the Z80 core run a program
 ./bin/spectrum --rom=roms/48.rom --info
 ```
+
+## Verifying the CPU
+
+The Z80 core is checked against the classic Frank Cringle conformance programs
+(bundled in `tests/fixtures/z80/`). `prelim.com` runs inside the normal test
+suite; the exhaustive exercisers run for a few minutes, so they have their own
+runner (use the JIT — it is ~10× faster):
+
+```bash
+php -d opcache.enable_cli=1 -d opcache.jit=tracing -d opcache.jit_buffer_size=256M \
+    bin/z80test zexdoc          # documented flags
+# ... zexall  also checks the undocumented flag bits
+```
+
+Each instruction group prints `OK` (or `ERROR`) as it is verified.
 
 ## ROM copyright
 
@@ -43,8 +59,8 @@ BASIC) is documented there and in `roms/README.md`.
 ## The series roadmap
 
 1. Architecture & scaffolding
-2. **Z80 core I — fetch-decode-execute, T-state accounting** ← *you are here*
-3. Z80 core II — full opcode set, passing zexall
+2. Z80 core I — fetch-decode-execute, T-state accounting
+3. **Z80 core II — full opcode set, conformance-tested** ← *you are here*
 4. Memory & the ULA — contended memory, the 50 Hz interrupt
 5. The display — screen/attributes/FLASH/border, floating bus, terminal rendering
 6. The keyboard — the 8×5 matrix, raw terminal input
@@ -58,7 +74,8 @@ BASIC) is documented there and in `roms/README.md`.
 ## Project layout
 
 ```
-bin/spectrum              CLI entry point
+bin/spectrum              CLI entry point (--demo, --info)
+bin/z80test               Z80 conformance-test runner (prelim/zexdoc/zexall)
 src/Machine/Spectrum48    Wires the components together; the emulation loop
 src/Cpu/Z80               The Z80 CPU core (Articles 2–3)
 src/Memory/Memory         The 64 KB flat address space (ROM write-protected)
@@ -66,6 +83,8 @@ src/Ula/Ula               ULA: timing, interrupt, contention, IO (Articles 4–8
 src/Video/TerminalRenderer  Truecolor half-block display (Article 5)
 src/Io/Keyboard           The 8×5 key matrix (Article 6)
 tests/                    PHPUnit tests
+tests/Support/CpmHarness  Minimal CP/M host for the conformance ROMs
+tests/fixtures/z80/       prelim/zexdoc/zexall test programs
 ```
 
 ## License

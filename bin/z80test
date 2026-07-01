@@ -1,0 +1,51 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use PhpArch\Spectrum\Tests\Support\CpmHarness;
+
+require __DIR__ . '/../vendor/autoload.php';
+
+// Runs the classic Frank Cringle Z80 conformance programs through the CP/M
+// harness. These are the definitive proof that the CPU core is correct.
+//
+//   bin/z80test prelim     # quick preliminary check (~instant)
+//   bin/z80test zexdoc     # documented flags   (minutes)
+//   bin/z80test zexall     # + undocumented flags (minutes)
+//
+// Tip: run under the JIT for a large speedup, e.g.
+//   php -d opcache.enable_cli=1 -d opcache.jit=tracing -d opcache.jit_buffer_size=256M bin/z80test zexdoc
+
+if (!class_exists(CpmHarness::class)) {
+    fwrite(STDERR, "The test harness needs dev dependencies. Run: composer install\n");
+    exit(1);
+}
+
+$name = $argv[1] ?? 'prelim';
+$file = __DIR__ . '/../tests/fixtures/z80/' . (str_ends_with($name, '.com') ? $name : "$name.com");
+
+if (!is_file($file)) {
+    fwrite(STDERR, "Unknown test '{$name}'. Expected one of: prelim, zexdoc, zexall.\n");
+    exit(1);
+}
+
+$harness = new CpmHarness(static function (string $chunk): void {
+    echo $chunk;
+    flush();
+});
+$harness->load($file);
+
+$start = hrtime(true);
+$completed = $harness->run(50_000_000_000);
+$seconds = (hrtime(true) - $start) / 1e9;
+
+fwrite(STDERR, sprintf(
+    "\n[%s] %s in %.1fs\n",
+    $name,
+    $completed ? 'completed' : 'hit the instruction budget',
+    $seconds
+));
+
+// zexdoc/zexall report failures inline as "ERROR"; success lines say "OK".
+exit(str_contains($harness->output, 'ERROR') || !$completed ? 1 : 0);
