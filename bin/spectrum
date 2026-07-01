@@ -3,7 +3,9 @@
 
 declare(strict_types=1);
 
+use PhpArch\Spectrum\Cpu\Z80;
 use PhpArch\Spectrum\Machine\Spectrum48;
+use PhpArch\Spectrum\Memory\Memory;
 
 // Locate the autoloader whether we run from the repo or an installed vendor/bin.
 (static function (): void {
@@ -31,10 +33,12 @@ if (isset($options['help'])) {
 
     Usage:
       bin/spectrum [--rom=PATH] [--info]
+      bin/spectrum --demo
 
     Options:
       --rom=PATH   Path to a 16 KB ROM image (default: roms/48.rom)
       --info       Load the ROM, print machine info, and exit
+      --demo       Run a small Z80 program and trace it (no ROM needed)
       --help       Show this help
 
     See ATTRIBUTION.md for ROM copyright and roms/README.md for where to get one.
@@ -43,6 +47,67 @@ if (isset($options['help'])) {
     exit(0);
 }
 
+// --- Article 2 deliverable: watch the CPU execute real Z80 machine code ----
+if (isset($options['demo'])) {
+    $flags = static function (int $f): string {
+        $names = ['S' => 0x80, 'Z' => 0x40, '5' => 0x20, 'H' => 0x10, '3' => 0x08, 'P' => 0x04, 'N' => 0x02, 'C' => 0x01];
+        $out = '';
+        foreach ($names as $label => $mask) {
+            $out .= ($f & $mask) ? $label : '.';
+        }
+        return $out;
+    };
+
+    // LD A,0 ; LD B,10 ; loop: ADD A,B ; DJNZ loop ; HALT   (sums 1..10 = 55)
+    $org = 0x8000;
+    $program = [0x3E, 0x00, 0x06, 0x0A, 0x80, 0x10, 0xFD, 0x76];
+    $listing = [
+        0x8000 => 'LD   A,0',
+        0x8002 => 'LD   B,10',
+        0x8004 => 'ADD  A,B   (loop)',
+        0x8005 => 'DJNZ loop',
+        0x8007 => 'HALT',
+    ];
+
+    $memory = new Memory();
+    foreach ($program as $i => $byte) {
+        $memory->poke($org + $i, $byte);
+    }
+    $cpu = new Z80($memory);
+    $cpu->reset();
+    $cpu->pc = $org;
+
+    fwrite(STDOUT, "Running a Z80 program that sums 1..10:\n\n");
+    fwrite(STDOUT, "  PC    instruction        A    B    F=SZ5H3PNC   T\n");
+    fwrite(STDOUT, "  ----  -----------------  ---  ---  ----------  ----\n");
+
+    $guard = 0;
+    while (!$cpu->halted && $guard++ < 100) {
+        $pc = $cpu->pc;
+        $mnemonic = $listing[$pc] ?? '(running)';
+        $cpu->step();
+        fwrite(STDOUT, sprintf(
+            "  %04X  %-17s  %3d  %3d  %s  %4d\n",
+            $pc,
+            $mnemonic,
+            $cpu->a,
+            $cpu->b,
+            $flags($cpu->f),
+            $cpu->tStates
+        ));
+    }
+
+    fwrite(STDOUT, sprintf(
+        "\nHalted. A = %d (0x%02X) in %d T-states (~%.2f ms of real Spectrum time).\n",
+        $cpu->a,
+        $cpu->a,
+        $cpu->tStates,
+        $cpu->tStates / 3500 // the Spectrum's Z80 runs at 3.5 MHz
+    ));
+    exit($cpu->a === 55 ? 0 : 1);
+}
+
+// --- Default: assemble the machine and load the ROM ------------------------
 $romPath = is_string($options['rom'] ?? null)
     ? $options['rom']
     : __DIR__ . '/../roms/48.rom';
@@ -61,12 +126,12 @@ try {
 
 $spectrum->reset();
 
-// Article 1 stops here: the machine is assembled and the ROM is loaded.
-// The emulation loop (running the ROM to the © 1982 screen) arrives in
-// Articles 2-7. For now, report what we have.
+// The full emulation loop (running the ROM to the © 1982 screen) needs the
+// display, keyboard and interrupts — Articles 4-7. Try `--demo` to watch the
+// Article 2 CPU core execute a program right now.
 fwrite(STDOUT, "ZX Spectrum 48K — assembled and ROM loaded.\n");
 fwrite(STDOUT, sprintf("  ROM:  %s\n", $romPath));
-fwrite(STDOUT, sprintf("  Size: %d bytes\n", \PhpArch\Spectrum\Memory\Memory::ROM_SIZE));
+fwrite(STDOUT, sprintf("  Size: %d bytes\n", Memory::ROM_SIZE));
 fwrite(STDOUT, sprintf("  SHA1: %s\n", $spectrum->romSha1() ?? 'n/a'));
-fwrite(STDOUT, "\nThe CPU core arrives in Article 2. See the roadmap in README.md.\n");
+fwrite(STDOUT, "\nThe CPU core runs now — try: bin/spectrum --demo\n");
 exit(0);

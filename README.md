@@ -42,8 +42,8 @@ BASIC) is documented there and in `roms/README.md`.
 
 ## The series roadmap
 
-1. **Architecture & scaffolding** ← *you are here*
-2. Z80 core I — fetch-decode-execute, T-state accounting
+1. Architecture & scaffolding
+2. **Z80 core I — fetch-decode-execute, T-state accounting** ← *you are here*
 3. Z80 core II — full opcode set, passing zexall
 4. Memory & the ULA — contended memory, the 50 Hz interrupt
 5. The display — screen/attributes/FLASH/border, floating bus, terminal rendering
