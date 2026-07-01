@@ -9,8 +9,9 @@ namespace PhpArch\Spectrum\Io;
  *
  * The ROM only scans the keyboard once per 50 Hz interrupt and debounces, so a
  * key must be *held* across a few frames to register, and *released* (with a
- * short gap) before the next key — otherwise the ROM sees one long press. The
- * Typist reproduces that press/hold/release/gap rhythm.
+ * gap long enough for the ROM to debounce) before the next key — otherwise two
+ * identical keys in a row (e.g. the "" in LOAD "") merge into one. The Typist
+ * reproduces that press/hold/release/gap rhythm.
  *
  * It is decoupled from the machine: it presses keys on a Keyboard and calls a
  * supplied "advance one frame" callback, so it works for both scripted input
@@ -25,7 +26,7 @@ final class Typist
         private readonly Keyboard $keyboard,
         callable $runFrame,
         private readonly int $holdFrames = 3,
-        private readonly int $gapFrames = 2,
+        private readonly int $gapFrames = 6,
     ) {
         $this->runFrame = $runFrame(...);
     }

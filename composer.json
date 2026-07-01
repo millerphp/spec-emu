@@ -31,7 +31,7 @@
     "bin": ["bin/spectrum"],
     "scripts": {
         "test": "phpunit",
-        "stan": "phpstan analyse"
+        "stan": "phpstan analyse --memory-limit=512M"
     },
     "config": {
         "sort-packages": true

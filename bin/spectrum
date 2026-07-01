@@ -43,6 +43,7 @@ if (isset($options['help'])) {
       --info       Load the ROM, print machine info, and exit
       --boot       Boot the ROM through the frame loop and show the screen
       --frames=N   Frames to run with --boot (default 200; 50 = one second)
+      --tape=FILE  Load a .TAP tape via LOAD "" and show the screen
       --type=TEXT  Boot, then type TEXT into BASIC and show the screen.
                    Use \n for ENTER, e.g. --type='P2+2\n'  (P = the PRINT keyword)
       --beep[=WAV] Play a beeper tone (saves a WAV; no ROM needed)
@@ -225,6 +226,37 @@ if (isset($options['type'])) {
     fwrite(STDOUT, (new PhpArch\Spectrum\Video\TextRenderer())->render($spectrum->memory));
     fwrite(STDOUT, sprintf("\nTyped %s into Sinclair BASIC. (Letters at line-start become keywords: P = PRINT.)\n",
         var_export($options['type'], true)));
+    exit(0);
+}
+
+// --- Article 9 deliverable: load a game from a .TAP tape -------------------
+if (isset($options['tape'])) {
+    if (!is_string($options['tape'])) {
+        fwrite(STDERR, "Usage: --tape=FILE.tap\n");
+        exit(1);
+    }
+    try {
+        $spectrum->insertTape(PhpArch\Spectrum\Tape\TapeDeck::fromFile($options['tape']));
+    } catch (Throwable $e) {
+        fwrite(STDERR, "Error: {$e->getMessage()}\n");
+        exit(1);
+    }
+
+    for ($i = 0; $i < 150; $i++) {                 // boot to BASIC
+        $spectrum->runFrame();
+    }
+    (new PhpArch\Spectrum\Io\Typist($spectrum->keyboard, fn () => $spectrum->runFrame()))
+        ->type("j\"\"\n");                          // LOAD ""
+    for ($i = 0; $i < 300; $i++) {                 // let it load and start
+        $spectrum->runFrame();
+    }
+
+    // Games are graphics, so show the pixel screen (auto-fit to the terminal).
+    $columns = (int) @exec('tput cols 2>/dev/null') ?: 128;
+    $lines   = (int) @exec('tput lines 2>/dev/null') ?: 50;
+    fwrite(STDOUT, "\e[2J\e[H");
+    fwrite(STDOUT, $spectrum->video->renderFit($spectrum->memory, $spectrum->romFrameCounter(), $columns, max(1, $lines - 2)));
+    fwrite(STDOUT, sprintf("\nLoaded %s via LOAD \"\".\n", $options['tape']));
     exit(0);
 }
 

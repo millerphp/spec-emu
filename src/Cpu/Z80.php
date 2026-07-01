@@ -94,6 +94,14 @@ final class Z80
      */
     private mixed $contentionHandler = null;
 
+    /**
+     * Address traps: when PC reaches a key, the handler runs instead of the
+     * instruction. Used to intercept ROM routines (e.g. instant tape loading).
+     *
+     * @var array<int, callable():void>
+     */
+    private array $traps = [];
+
     /** @var list<int> */ private array $parity;
     /** @var list<int> */ private array $sz53;
     /** @var list<int> */ private array $sz53p;
@@ -145,6 +153,22 @@ final class Z80
         $this->contentionHandler = $handler;
     }
 
+    /**
+     * Trap a ROM address: when execution reaches it, $handler runs instead of
+     * the instruction (it is responsible for advancing PC, e.g. by returning).
+     *
+     * @param callable():void $handler
+     */
+    public function setTrap(int $address, callable $handler): void
+    {
+        $this->traps[$address & 0xFFFF] = $handler;
+    }
+
+    public function clearTrap(int $address): void
+    {
+        unset($this->traps[$address & 0xFFFF]);
+    }
+
     public function reset(): void
     {
         $this->pc = 0x0000;
@@ -182,6 +206,11 @@ final class Z80
             return $this->tStates - $start;
         }
         $this->eiDelay = false;
+
+        if ($this->traps !== [] && isset($this->traps[$this->pc])) {
+            ($this->traps[$this->pc])();
+            return $this->tStates - $start;
+        }
 
         if ($this->halted) {
             $this->tStates += 4;

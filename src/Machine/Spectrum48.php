@@ -8,6 +8,8 @@ use PhpArch\Spectrum\Cpu\Z80;
 use PhpArch\Spectrum\Io\Keyboard;
 use PhpArch\Spectrum\Memory\Memory;
 use PhpArch\Spectrum\Sound\Beeper;
+use PhpArch\Spectrum\Tape\TapeDeck;
+use PhpArch\Spectrum\Tape\TapeLoader;
 use PhpArch\Spectrum\Ula\Ula;
 use PhpArch\Spectrum\Video\TerminalRenderer;
 
@@ -110,6 +112,16 @@ final class Spectrum48
 
         $this->cpu->tStates -= Ula::TSTATES_PER_FRAME;
         $this->frames++;
+    }
+
+    /**
+     * Insert a tape and enable instant loading: a trap on the ROM's LD-BYTES
+     * routine satisfies each LOAD from the tape directly.
+     */
+    public function insertTape(TapeDeck $deck): void
+    {
+        $loader = new TapeLoader($this->cpu, $this->memory, $deck);
+        $this->cpu->setTrap(TapeLoader::LD_BYTES, $loader->load(...));
     }
 
     /** Value of the ROM's FRAMES counter — proof the interrupt is being served. */

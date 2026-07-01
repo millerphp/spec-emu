@@ -30,7 +30,7 @@ final class InputPump
     public function __construct(
         private readonly Keyboard $keyboard,
         private readonly int $holdFrames = 3,
-        private readonly int $gapFrames = 2,
+        private readonly int $gapFrames = 6,
     ) {}
 
     /** Queue whatever the terminal handed us (control/escape bytes are dropped). */
