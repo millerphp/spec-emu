@@ -7,6 +7,7 @@ namespace PhpArch\Spectrum\Machine;
 use PhpArch\Spectrum\Cpu\Z80;
 use PhpArch\Spectrum\Io\Keyboard;
 use PhpArch\Spectrum\Memory\Memory;
+use PhpArch\Spectrum\Sound\Beeper;
 use PhpArch\Spectrum\Ula\Ula;
 use PhpArch\Spectrum\Video\TerminalRenderer;
 
@@ -33,11 +34,15 @@ final class Spectrum48
     public readonly Ula $ula;
     public readonly TerminalRenderer $video;
     public readonly Keyboard $keyboard;
+    public readonly Beeper $beeper;
 
     /** Frames emulated since the last reset. */
     public int $frames = 0;
 
     private ?string $romSha1 = null;
+
+    /** @var (callable(list<int>): void)|null Receives each frame's audio. */
+    private $audioSink = null;
 
     public function __construct()
     {
@@ -46,6 +51,7 @@ final class Spectrum48
         $this->keyboard = new Keyboard();
         $this->ula      = new Ula($this->keyboard);
         $this->video    = new TerminalRenderer();
+        $this->beeper   = new Beeper();
 
         // The ULA is the machine's I/O bus and the source of memory contention.
         $this->cpu->setIoHandlers(
@@ -70,7 +76,19 @@ final class Spectrum48
     {
         $this->memory->reset();
         $this->cpu->reset();
+        $this->beeper->reset();
         $this->frames = 0;
+    }
+
+    /**
+     * Capture beeper audio: $sink is handed each frame's PCM samples. Pass null
+     * to stop capturing (the default — no sound overhead unless asked for).
+     *
+     * @param (callable(list<int>): void)|null $sink
+     */
+    public function captureAudio(?callable $sink): void
+    {
+        $this->audioSink = $sink;
     }
 
     /**
@@ -84,6 +102,10 @@ final class Spectrum48
 
         while ($this->cpu->tStates < Ula::TSTATES_PER_FRAME) {
             $this->cpu->step();
+        }
+
+        if ($this->audioSink !== null) {
+            ($this->audioSink)($this->beeper->drainFrame());
         }
 
         $this->cpu->tStates -= Ula::TSTATES_PER_FRAME;
@@ -106,6 +128,9 @@ final class Spectrum48
     private function doWritePort(int $port, int $value): null
     {
         $this->ula->writePort($port, $value);
+        if ($this->audioSink !== null && ($port & 0x01) === 0) {
+            $this->beeper->write(($value >> 4) & 1, $this->cpu->tStates);
+        }
         return null;
     }
 }

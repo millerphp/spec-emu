@@ -32,6 +32,7 @@ composer install
 composer test                       # run the test suite
 ./bin/spectrum --run                # LIVE interactive Spectrum — type BASIC! (Ctrl-C quits)
 ./bin/spectrum --type='P2+2\n'      # scripted: type PRINT 2+2 -> shows 4
+./bin/spectrum --beep               # play a beeper tone (saves + plays a WAV)
 ./bin/spectrum --boot               # boot and show the © 1982 screen once
 ./bin/spectrum --demo               # watch the Z80 core run a program (no ROM)
 ```
@@ -79,8 +80,8 @@ BASIC) is documented there and in `roms/README.md`.
 4. Memory & the ULA — contended memory, the 50 Hz interrupt
 5. The display — screen/attributes/FLASH, 256-colour terminal rendering
 6. The keyboard — the 8×5 matrix, raw terminal input
-7. **Booting the ROM — the © 1982 screen, live Sinclair BASIC** ← *you are here*
-8. Beeper & sound
+7. Booting the ROM — the © 1982 screen, live Sinclair BASIC
+8. **Beeper & sound** ← *you are here*
 9. Tape I — `.TAP`/`.TZX`, the first game loads
 10. Tape II — `SAVE`/`LOAD DATA` read-write, plus `.SNA`/`.Z80` snapshots
 11. Performance & the PHP 8.5 JIT
@@ -103,6 +104,8 @@ src/Io/Typist             Types text by driving the matrix over frames
 src/Io/RawTerminal        Raw non-blocking terminal input
 src/Io/InputPump          Per-frame live keystroke → matrix state machine
 src/Io/Console            The live interactive loop (Article 7)
+src/Sound/Beeper          Captures the port-0xFE speaker bit → PCM (Article 8)
+src/Sound/WavWriter       Writes PCM to a WAV file
 tests/                    PHPUnit tests
 tests/Support/CpmHarness  Minimal CP/M host for the conformance ROMs
 tests/fixtures/z80/       prelim/zexdoc/zexall test programs
