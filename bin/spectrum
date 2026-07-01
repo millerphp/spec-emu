@@ -34,6 +34,7 @@ if (isset($options['help'])) {
     Usage:
       bin/spectrum [--rom=PATH] [--info]
       bin/spectrum --boot [--frames=N]
+      bin/spectrum --type=TEXT
       bin/spectrum --demo
 
     Options:
@@ -41,6 +42,8 @@ if (isset($options['help'])) {
       --info       Load the ROM, print machine info, and exit
       --boot       Boot the ROM through the frame loop and show the screen
       --frames=N   Frames to run with --boot (default 200; 50 = one second)
+      --type=TEXT  Boot, then type TEXT into BASIC and show the screen.
+                   Use \n for ENTER, e.g. --type='P2+2\n'  (P = the PRINT keyword)
       --demo       Run a small Z80 program and trace it (no ROM needed)
       --help       Show this help
 
@@ -128,6 +131,30 @@ try {
 }
 
 $spectrum->reset();
+
+// --- Article 6 deliverable: type into the running machine ------------------
+if (isset($options['type'])) {
+    for ($i = 0; $i < 150; $i++) {         // boot to the BASIC main loop first
+        $spectrum->runFrame();
+    }
+
+    // Allow \n, \r, \t escapes in the argument so a line can be "entered".
+    $text = str_replace(['\\n', '\\r', '\\t'], ["\n", "\r", "\t"], (string) $options['type']);
+    $typist = new PhpArch\Spectrum\Io\Typist($spectrum->keyboard, fn () => $spectrum->runFrame());
+    $typist->type($text);
+
+    for ($i = 0; $i < 25; $i++) {          // let any RUN output settle
+        $spectrum->runFrame();
+    }
+
+    $columns = (int) @exec('tput cols 2>/dev/null') ?: ((int) getenv('COLUMNS') ?: 128);
+    $lines   = (int) @exec('tput lines 2>/dev/null') ?: ((int) getenv('LINES') ?: 50);
+    fwrite(STDOUT, "\e[2J\e[H");
+    fwrite(STDOUT, $spectrum->video->renderFit($spectrum->memory, $spectrum->romFrameCounter(), $columns, max(1, $lines - 4)));
+    fwrite(STDOUT, sprintf("\nTyped %s into Sinclair BASIC. (Letters at line-start become keywords: P = PRINT.)\n",
+        var_export($options['type'], true)));
+    exit(0);
+}
 
 // --- Article 4 deliverable: boot the real ROM through the frame loop -------
 if (isset($options['boot'])) {

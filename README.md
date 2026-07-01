@@ -32,6 +32,7 @@ composer install
 composer test                       # run the test suite
 ./bin/spectrum --demo               # watch the Z80 core run a program
 ./bin/spectrum --boot               # boot the ROM and show the © 1982 screen
+./bin/spectrum --type='P2+2\n'      # type PRINT 2+2 into BASIC -> shows 4
 ./bin/spectrum --rom=roms/48.rom --info
 ```
 
@@ -69,8 +70,8 @@ BASIC) is documented there and in `roms/README.md`.
 2. Z80 core I — fetch-decode-execute, T-state accounting
 3. Z80 core II — full opcode set, conformance-tested
 4. Memory & the ULA — contended memory, the 50 Hz interrupt
-5. **The display — screen/attributes/FLASH, truecolor terminal rendering** ← *you are here*
-6. The keyboard — the 8×5 matrix, raw terminal input
+5. The display — screen/attributes/FLASH, truecolor terminal rendering
+6. **The keyboard — the 8×5 matrix, raw terminal input** ← *you are here*
 7. Booting the ROM — the © 1982 screen, live Sinclair BASIC
 8. Beeper & sound
 9. Tape I — `.TAP`/`.TZX`, the first game loads
@@ -89,6 +90,9 @@ src/Memory/Memory         The 64 KB flat address space (ROM write-protected)
 src/Ula/Ula               ULA: timing, interrupt, contention, IO (Articles 4–8)
 src/Video/TerminalRenderer  Truecolor half-block display (Article 5)
 src/Io/Keyboard           The 8×5 key matrix (Article 6)
+src/Io/KeyboardMap        Host character → Spectrum keypress translation
+src/Io/Typist             Types text by driving the matrix over frames
+src/Io/RawTerminal        Raw non-blocking terminal input (live loop, Article 7)
 tests/                    PHPUnit tests
 tests/Support/CpmHarness  Minimal CP/M host for the conformance ROMs
 tests/fixtures/z80/       prelim/zexdoc/zexall test programs
