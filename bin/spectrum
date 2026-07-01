@@ -1,0 +1,72 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use PhpArch\Spectrum\Machine\Spectrum48;
+
+// Locate the autoloader whether we run from the repo or an installed vendor/bin.
+(static function (): void {
+    foreach ([__DIR__ . '/../vendor/autoload.php', __DIR__ . '/../../../autoload.php'] as $file) {
+        if (is_file($file)) {
+            require $file;
+            return;
+        }
+    }
+    fwrite(STDERR, "Dependencies not installed. Run: composer install\n");
+    exit(1);
+})();
+
+/** Minimal --key=value / --flag argument parser. */
+$options = [];
+foreach (array_slice($argv, 1) as $arg) {
+    if (preg_match('/^--([a-z-]+)(?:=(.*))?$/', $arg, $m)) {
+        $options[$m[1]] = $m[2] ?? true;
+    }
+}
+
+if (isset($options['help'])) {
+    fwrite(STDOUT, <<<TXT
+    ZX Spectrum 48K emulator (php[architect] series)
+
+    Usage:
+      bin/spectrum [--rom=PATH] [--info]
+
+    Options:
+      --rom=PATH   Path to a 16 KB ROM image (default: roms/48.rom)
+      --info       Load the ROM, print machine info, and exit
+      --help       Show this help
+
+    See ATTRIBUTION.md for ROM copyright and roms/README.md for where to get one.
+
+    TXT);
+    exit(0);
+}
+
+$romPath = is_string($options['rom'] ?? null)
+    ? $options['rom']
+    : __DIR__ . '/../roms/48.rom';
+
+$spectrum = new Spectrum48();
+
+try {
+    $spectrum->loadRomFile($romPath);
+} catch (Throwable $e) {
+    fwrite(STDERR, "Error: {$e->getMessage()}\n");
+    if (!is_file($romPath)) {
+        fwrite(STDERR, "Place a 16 KB ROM at {$romPath} — see roms/README.md.\n");
+    }
+    exit(1);
+}
+
+$spectrum->reset();
+
+// Article 1 stops here: the machine is assembled and the ROM is loaded.
+// The emulation loop (running the ROM to the © 1982 screen) arrives in
+// Articles 2-7. For now, report what we have.
+fwrite(STDOUT, "ZX Spectrum 48K — assembled and ROM loaded.\n");
+fwrite(STDOUT, sprintf("  ROM:  %s\n", $romPath));
+fwrite(STDOUT, sprintf("  Size: %d bytes\n", \PhpArch\Spectrum\Memory\Memory::ROM_SIZE));
+fwrite(STDOUT, sprintf("  SHA1: %s\n", $spectrum->romSha1() ?? 'n/a'));
+fwrite(STDOUT, "\nThe CPU core arrives in Article 2. See the roadmap in README.md.\n");
+exit(0);

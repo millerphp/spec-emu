@@ -1,0 +1,11 @@
+/vendor/
+/.phpunit.cache/
+/.phpstan.cache/
+composer.lock
+
+# Bundled ROM images live in roms/ and ARE committed (see roms/README.md
+# and ATTRIBUTION.md). User-supplied media is not:
+/tapes/*
+!/tapes/.gitkeep
+/snapshots/*
+!/snapshots/.gitkeep
