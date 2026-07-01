@@ -20,12 +20,13 @@ final class RawTerminal
     /** Switch to raw mode: no canonical line editing, no echo, non-blocking. */
     public function enableRawMode(): void
     {
+        // Non-blocking reads always, so the loop never stalls waiting on input.
+        stream_set_blocking(STDIN, false);
         if (!self::isInteractive()) {
             return;
         }
         $this->savedSettings = trim((string) shell_exec('stty -g 2>/dev/null'));
         shell_exec('stty -icanon -echo min 0 time 0 2>/dev/null');
-        stream_set_blocking(STDIN, false);
     }
 
     /** Restore the terminal to how we found it. Safe to call more than once. */

@@ -32,12 +32,13 @@ if (isset($options['help'])) {
     ZX Spectrum 48K emulator (php[architect] series)
 
     Usage:
-      bin/spectrum [--rom=PATH] [--info]
+      bin/spectrum [--run]
       bin/spectrum --boot [--frames=N]
       bin/spectrum --type=TEXT
-      bin/spectrum --demo
+      bin/spectrum --demo | --info
 
     Options:
+      --run        Live interactive Spectrum: real-time BASIC, type away (Ctrl-C quits)
       --rom=PATH   Path to a 16 KB ROM image (default: roms/48.rom)
       --info       Load the ROM, print machine info, and exit
       --boot       Boot the ROM through the frame loop and show the screen
@@ -46,6 +47,8 @@ if (isset($options['help'])) {
                    Use \n for ENTER, e.g. --type='P2+2\n'  (P = the PRINT keyword)
       --demo       Run a small Z80 program and trace it (no ROM needed)
       --help       Show this help
+
+    Live mode wants a 256-colour terminal at least ~50 rows tall (maximise it).
 
     See ATTRIBUTION.md for ROM copyright and roms/README.md for where to get one.
 
@@ -132,6 +135,27 @@ try {
 
 $spectrum->reset();
 
+// --- Article 7 deliverable: the live interactive machine -------------------
+if (isset($options['run'])) {
+    if (!stream_isatty(STDIN)) {
+        fwrite(STDERR, "Live mode needs an interactive terminal. Try --boot or --type.\n");
+        exit(1);
+    }
+    // Boot to the BASIC main loop first (~0.4s) so the session opens on the
+    // clean © 1982 screen rather than 1.6s of the ROM's RAM-test fill.
+    for ($i = 0; $i < 150; $i++) {
+        $spectrum->runFrame();
+    }
+
+    $console = new PhpArch\Spectrum\Io\Console(
+        $spectrum,
+        new PhpArch\Spectrum\Video\TextRenderer(),
+        new PhpArch\Spectrum\Io\RawTerminal(),
+    );
+    $console->run();
+    exit(0);
+}
+
 // --- Article 6 deliverable: type into the running machine ------------------
 if (isset($options['type'])) {
     for ($i = 0; $i < 150; $i++) {         // boot to the BASIC main loop first
@@ -147,10 +171,8 @@ if (isset($options['type'])) {
         $spectrum->runFrame();
     }
 
-    $columns = (int) @exec('tput cols 2>/dev/null') ?: ((int) getenv('COLUMNS') ?: 128);
-    $lines   = (int) @exec('tput lines 2>/dev/null') ?: ((int) getenv('LINES') ?: 50);
-    fwrite(STDOUT, "\e[2J\e[H");
-    fwrite(STDOUT, $spectrum->video->renderFit($spectrum->memory, $spectrum->romFrameCounter(), $columns, max(1, $lines - 4)));
+    // Show the result as readable text (the 32x24 character grid).
+    fwrite(STDOUT, (new PhpArch\Spectrum\Video\TextRenderer())->render($spectrum->memory));
     fwrite(STDOUT, sprintf("\nTyped %s into Sinclair BASIC. (Letters at line-start become keywords: P = PRINT.)\n",
         var_export($options['type'], true)));
     exit(0);

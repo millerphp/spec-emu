@@ -38,15 +38,22 @@ final class TerminalRenderer
     /** @var list<array{int,int,int}> RGB for palette indices 0-15. */
     private array $palette;
 
-    /** @var list<string> Pre-rendered "r;g;b" strings for the ANSI codes. */
-    private array $ansi;
+    /** @var list<int> xterm-256 colour index for each palette entry. */
+    private array $code;
 
     public function __construct()
     {
         // Each colour is a 3-bit GRB selection; BRIGHT (index bit 3) lifts the
         // "on" level from 0xD7 to 0xFF. Black is 0 either way.
+        //
+        // We emit 256-colour (not 24-bit) escapes: they work everywhere,
+        // including tmux/screen, and the Spectrum palette lands *exactly* on the
+        // xterm 6x6x6 colour cube (its levels 0 / 0xD7 / 0xFF are cube steps
+        // 0 / 4 / 5), so nothing is approximated.
+        $cube = static fn (int $v): int => $v === 0 ? 0 : ($v === 0xFF ? 5 : 4);
+
         $this->palette = [];
-        $this->ansi = [];
+        $this->code = [];
         for ($index = 0; $index < 16; $index++) {
             $colour = $index & 0x07;
             $level = ($index & 0x08) ? 0xFF : 0xD7;
@@ -54,7 +61,7 @@ final class TerminalRenderer
             $g = ($colour & 0x04) ? $level : 0;
             $b = ($colour & 0x01) ? $level : 0;
             $this->palette[$index] = [$r, $g, $b];
-            $this->ansi[$index] = "{$r};{$g};{$b}";
+            $this->code[$index] = 16 + 36 * $cube($r) + 6 * $cube($g) + $cube($b);
         }
     }
 
@@ -172,11 +179,11 @@ final class TerminalRenderer
                 $fg = $top[$x];
                 $bg = $bottom[$x];
                 if ($fg !== $lastFg) {
-                    $out .= "\e[38;2;{$this->ansi[$fg]}m";
+                    $out .= "\e[38;5;{$this->code[$fg]}m";
                     $lastFg = $fg;
                 }
                 if ($bg !== $lastBg) {
-                    $out .= "\e[48;2;{$this->ansi[$bg]}m";
+                    $out .= "\e[48;5;{$this->code[$bg]}m";
                     $lastBg = $bg;
                 }
                 $out .= self::HALF_BLOCK;

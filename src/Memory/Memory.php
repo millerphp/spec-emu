@@ -36,6 +36,11 @@ final class Memory
     public function __construct(private readonly bool $protectRom = true)
     {
         $this->bytes = new \SplFixedArray(self::SIZE);
+        // Zero the ROM region once so peek() never returns null before a ROM is
+        // loaded; reset() keeps the RAM cleared (and leaves the ROM intact).
+        for ($addr = 0; $addr < self::ROM_SIZE; $addr++) {
+            $this->bytes[$addr] = 0;
+        }
         $this->reset();
     }
 

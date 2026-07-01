@@ -87,8 +87,8 @@ final class TerminalRendererTest extends TestCase
 
         self::assertSame(96, substr_count($render, "\n"), '192 pixel rows / 2');
         self::assertStringContainsString("\u{2580}", $render, 'uses the half-block glyph');
-        self::assertStringContainsString("\e[38;2;", $render, 'uses truecolor foreground');
-        self::assertStringContainsString("\e[48;2;", $render, 'uses truecolor background');
+        self::assertStringContainsString("\e[38;5;", $render, 'uses 256-colour foreground');
+        self::assertStringContainsString("\e[48;5;", $render, 'uses 256-colour background');
     }
 
     // --- Downscaled rendering ----------------------------------------------
@@ -108,8 +108,9 @@ final class TerminalRendererTest extends TestCase
         $memory->poke(0x5800, 0x02 | (0x05 << 3)); // ink=red(2), paper=cyan(5)
         $memory->poke(0x4000, 0x80);               // one pixel of the 2x2 block set
 
-        // The top-left downsampled pixel should take the ink colour (red, 0xD7).
-        self::assertStringContainsString("\e[38;2;215;0;0m", (new TerminalRenderer())->renderScaled($memory));
+        // The top-left downsampled pixel should take the ink colour (red).
+        // Red (215,0,0) maps to xterm-256 cube index 16 + 36*4 = 160.
+        self::assertStringContainsString("\e[38;5;160m", (new TerminalRenderer())->renderScaled($memory));
     }
 
     public function testRenderFitChoosesByWidthAndHeight(): void
