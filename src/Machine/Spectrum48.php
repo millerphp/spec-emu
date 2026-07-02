@@ -10,6 +10,8 @@ use PhpArch\Spectrum\Memory\Memory;
 use PhpArch\Spectrum\Sound\Beeper;
 use PhpArch\Spectrum\Tape\TapeDeck;
 use PhpArch\Spectrum\Tape\TapeLoader;
+use PhpArch\Spectrum\Tape\TapeRecorder;
+use PhpArch\Spectrum\Tape\TapeSaver;
 use PhpArch\Spectrum\Ula\Ula;
 use PhpArch\Spectrum\Video\TerminalRenderer;
 
@@ -122,6 +124,16 @@ final class Spectrum48
     {
         $loader = new TapeLoader($this->cpu, $this->memory, $deck);
         $this->cpu->setTrap(TapeLoader::LD_BYTES, $loader->load(...));
+    }
+
+    /**
+     * Record SAVEs to a tape: a trap on the ROM's SA-BYTES routine captures
+     * each saved block. Read them back with $recorder->toTap().
+     */
+    public function recordTape(TapeRecorder $recorder): void
+    {
+        $saver = new TapeSaver($this->cpu, $this->memory, $recorder);
+        $this->cpu->setTrap(TapeSaver::SA_BYTES, $saver->save(...));
     }
 
     /** Value of the ROM's FRAMES counter — proof the interrupt is being served. */

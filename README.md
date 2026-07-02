@@ -34,6 +34,7 @@ composer test                       # run the test suite
 ./bin/spectrum --type='P2+2\n'      # scripted: type PRINT 2+2 -> shows 4
 ./bin/spectrum --beep               # play a beeper tone (saves + plays a WAV)
 ./bin/spectrum --tape=game.tap      # load a .TAP tape via LOAD "" and show it
+./bin/spectrum --snapshot=game.sna  # load a .SNA snapshot (instant game state)
 ./bin/spectrum --boot               # boot and show the © 1982 screen once
 ./bin/spectrum --demo               # watch the Z80 core run a program (no ROM)
 ```
@@ -83,8 +84,8 @@ BASIC) is documented there and in `roms/README.md`.
 6. The keyboard — the 8×5 matrix, raw terminal input
 7. Booting the ROM — the © 1982 screen, live Sinclair BASIC
 8. Beeper & sound
-9. **Tape I — `.TAP` loading (instant trap), the first game loads** ← *you are here*
-10. Tape II — `SAVE`/`LOAD DATA` read-write, plus `.SNA`/`.Z80` snapshots
+9. Tape I — `.TAP` loading (instant trap), the first game loads
+10. **Tape II — `SAVE`/`LOAD` read-write, plus `.SNA` snapshots** ← *you are here*
 11. Performance & the PHP 8.5 JIT
 12. Polish & finale — save states, debugger, packaging, a full game demo
 
@@ -109,7 +110,10 @@ src/Sound/Beeper          Captures the port-0xFE speaker bit → PCM (Article 8)
 src/Sound/WavWriter       Writes PCM to a WAV file
 src/Tape/TapeDeck         Parses a .TAP into blocks (Article 9)
 src/Tape/TapeLoader       Instant load by trapping the ROM's LD-BYTES
-src/Tape/TapeWriter       Builds .TAP bytes (test tapes now; SAVE in Article 10)
+src/Tape/TapeWriter       Builds .TAP bytes
+src/Tape/TapeSaver        Instant SAVE by trapping the ROM's SA-BYTES (Article 10)
+src/Tape/TapeRecorder     Collects SAVEd blocks → a .TAP
+src/Snapshot/SnaSnapshot  Load/save .SNA (48K) instant machine state
 tests/                    PHPUnit tests
 tests/Support/CpmHarness  Minimal CP/M host for the conformance ROMs
 tests/fixtures/z80/       prelim/zexdoc/zexall test programs

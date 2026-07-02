@@ -44,6 +44,7 @@ if (isset($options['help'])) {
       --boot       Boot the ROM through the frame loop and show the screen
       --frames=N   Frames to run with --boot (default 200; 50 = one second)
       --tape=FILE  Load a .TAP tape via LOAD "" and show the screen
+      --snapshot=F Load a .SNA snapshot (instant game state) and show the screen
       --type=TEXT  Boot, then type TEXT into BASIC and show the screen.
                    Use \n for ENTER, e.g. --type='P2+2\n'  (P = the PRINT keyword)
       --beep[=WAV] Play a beeper tone (saves a WAV; no ROM needed)
@@ -226,6 +227,36 @@ if (isset($options['type'])) {
     fwrite(STDOUT, (new PhpArch\Spectrum\Video\TextRenderer())->render($spectrum->memory));
     fwrite(STDOUT, sprintf("\nTyped %s into Sinclair BASIC. (Letters at line-start become keywords: P = PRINT.)\n",
         var_export($options['type'], true)));
+    exit(0);
+}
+
+// --- Article 10 deliverable: load a .SNA snapshot (instant game state) -----
+if (isset($options['snapshot'])) {
+    if (!is_string($options['snapshot'])) {
+        fwrite(STDERR, "Usage: --snapshot=FILE.sna\n");
+        exit(1);
+    }
+    $sna = @file_get_contents($options['snapshot']);
+    if ($sna === false) {
+        fwrite(STDERR, "Cannot read snapshot: {$options['snapshot']}\n");
+        exit(1);
+    }
+    try {
+        PhpArch\Spectrum\Snapshot\SnaSnapshot::load($spectrum, $sna);
+    } catch (Throwable $e) {
+        fwrite(STDERR, "Error: {$e->getMessage()}\n");
+        exit(1);
+    }
+
+    for ($i = 0; $i < 100; $i++) { // let the restored program run a moment
+        $spectrum->runFrame();
+    }
+
+    $columns = (int) @exec('tput cols 2>/dev/null') ?: 128;
+    $lines   = (int) @exec('tput lines 2>/dev/null') ?: 50;
+    fwrite(STDOUT, "\e[2J\e[H");
+    fwrite(STDOUT, $spectrum->video->renderFit($spectrum->memory, $spectrum->romFrameCounter(), $columns, max(1, $lines - 2)));
+    fwrite(STDOUT, sprintf("\nRestored snapshot %s (PC=%04X).\n", $options['snapshot'], $spectrum->cpu->pc));
     exit(0);
 }
 
