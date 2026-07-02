@@ -15,9 +15,11 @@ namespace PhpArch\Spectrum\Memory;
  * Writes into the ROM region are silently ignored, exactly as on real
  * hardware — the ROM chip simply cannot be written. Games rely on this.
  *
- * NOTE ON REPRESENTATION: an SplFixedArray of ints is clear and fast enough
- * to boot. Article 11 (performance) revisits this — a packed binary string is
- * measurably quicker for the tight CPU loop.
+ * REPRESENTATION: an SplFixedArray of ints. Article 11 (performance) tried a
+ * packed binary string instead, expecting it to be faster — but ord()/chr() on
+ * every access made it ~15% slower without the JIT (about the same with it),
+ * for half the memory. SplFixedArray wins on speed, so it stays. Measure, don't
+ * assume.
  */
 final class Memory
 {

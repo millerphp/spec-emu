@@ -1,0 +1,62 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use PhpArch\Spectrum\Machine\Spectrum48;
+
+require __DIR__ . '/../vendor/autoload.php';
+
+// Benchmarks the CPU core on a representative instruction mix (memory read +
+// write, ALU, INC, a taken jump) running flat-out through the full machine
+// (memory contention active, as when a game runs). Reports how fast we can
+// emulate versus a real 3.5 MHz Spectrum.
+//
+//   bin/bench [steps]                 # default 20,000,000 instructions
+//   php -d opcache.enable_cli=1 -d opcache.jit=tracing bin/bench   # with the JIT
+
+const Z80_CLOCK_HZ = 3_500_000;
+
+$steps = (int) ($argv[1] ?? 20_000_000);
+
+// A tight loop touching RAM (contended), the ALU, and a taken branch.
+$program = [
+    0x21, 0x00, 0x40, // LD HL, 0x4000
+    0x11, 0x00, 0x50, // LD DE, 0x5000
+    0x7E,             // loop: LD A,(HL)
+    0x81,             //       ADD A,C
+    0x12,             //       LD (DE),A
+    0x2C,             //       INC L
+    0x1C,             //       INC E
+    0x0F,             //       RRCA
+    0xA8,             //       XOR B
+    0x18, 0xF7,       //       JR loop
+];
+
+$machine = new Spectrum48();
+$machine->reset();
+foreach ($program as $i => $byte) {
+    $machine->memory->poke(0x8000 + $i, $byte);
+}
+$cpu = $machine->cpu;
+$cpu->pc = 0x8000;
+
+$jit = function_exists('opcache_get_status')
+    && (opcache_get_status(false)['jit']['on'] ?? false);
+
+$start = hrtime(true);
+for ($i = 0; $i < $steps; $i++) {
+    $cpu->step();
+}
+$seconds = (hrtime(true) - $start) / 1e9;
+
+$tStates = $cpu->tStates;
+$mips = $steps / $seconds / 1e6;
+$tStatesPerSec = $tStates / $seconds;
+$realtime = $tStatesPerSec / Z80_CLOCK_HZ;
+
+printf("JIT:              %s\n", $jit ? 'on' : 'off');
+printf("Instructions:     %s in %.3f s\n", number_format($steps), $seconds);
+printf("Speed:            %.1f M instr/s\n", $mips);
+printf("T-states/s:       %.1f M  (a real Spectrum does 3.5 M)\n", $tStatesPerSec / 1e6);
+printf("Realtime factor:  %.1fx  (%s)\n", $realtime, $realtime >= 1 ? 'playable' : 'TOO SLOW');

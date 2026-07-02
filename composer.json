@@ -31,7 +31,8 @@
     "bin": ["bin/spectrum"],
     "scripts": {
         "test": "phpunit",
-        "stan": "phpstan analyse --memory-limit=512M"
+        "stan": "phpstan analyse --memory-limit=512M",
+        "bench": "@php -d opcache.enable_cli=1 -d opcache.jit=tracing -d opcache.jit_buffer_size=128M bin/bench"
     },
     "config": {
         "sort-packages": true

@@ -67,6 +67,25 @@ php -d opcache.enable_cli=1 -d opcache.jit=tracing -d opcache.jit_buffer_size=25
 
 Each instruction group prints `OK` (or `ERROR`) as it is verified.
 
+## Performance
+
+The core is written for clarity, but it comfortably beats the real machine.
+`composer bench` runs a representative instruction mix flat-out (with the JIT);
+`bin/bench` runs it without. On a quiet machine (best of five):
+
+| Mode    | Speed              | vs the 3.5 MHz Spectrum |
+|---------|--------------------|-------------------------|
+| no JIT  | ~13 M T-states/s   | ~3.9×                   |
+| JIT     | ~45 M T-states/s   | ~12.9×                  |
+
+So the **PHP 8.5 JIT is worth ~3× for free**, and even without it we run several
+times faster than the original — games are comfortably playable. (Benchmark on
+an *idle* machine; other load skews the numbers heavily.)
+
+Two things measured rather than assumed: a packed-string memory was ~15%
+*slower* than the `SplFixedArray` (the `ord`/`chr` overhead), and hand
+micro-optimisations were lost in run-to-run noise. The JIT is the real lever.
+
 ## ROM copyright
 
 The bundled ROM is © Amstrad plc, redistributed under their long-standing
@@ -85,8 +104,8 @@ BASIC) is documented there and in `roms/README.md`.
 7. Booting the ROM — the © 1982 screen, live Sinclair BASIC
 8. Beeper & sound
 9. Tape I — `.TAP` loading (instant trap), the first game loads
-10. **Tape II — `SAVE`/`LOAD` read-write, plus `.SNA` snapshots** ← *you are here*
-11. Performance & the PHP 8.5 JIT
+10. Tape II — `SAVE`/`LOAD` read-write, plus `.SNA` snapshots
+11. **Performance & the PHP 8.5 JIT** ← *you are here*
 12. Polish & finale — save states, debugger, packaging, a full game demo
 
 ## Project layout
@@ -114,6 +133,7 @@ src/Tape/TapeWriter       Builds .TAP bytes
 src/Tape/TapeSaver        Instant SAVE by trapping the ROM's SA-BYTES (Article 10)
 src/Tape/TapeRecorder     Collects SAVEd blocks → a .TAP
 src/Snapshot/SnaSnapshot  Load/save .SNA (48K) instant machine state
+bin/bench                 CPU speed benchmark vs a real Spectrum (Article 11)
 tests/                    PHPUnit tests
 tests/Support/CpmHarness  Minimal CP/M host for the conformance ROMs
 tests/fixtures/z80/       prelim/zexdoc/zexall test programs

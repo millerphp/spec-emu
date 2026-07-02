@@ -88,11 +88,13 @@ final class Z80
     private mixed $ioWriteHandler = null;
 
     /**
-     * Optional memory-contention hook: given the current T-state it returns
-     * how many extra T-states the ULA steals for an access to contended RAM
-     * (0x4000-0x7FFF). Null means no contention (e.g. the test harness).
+     * ULA memory-contention delays, indexed by frame T-state. Handed to us
+     * directly (rather than via a callback) so the hot path is a plain array
+     * read, not a closure call. Null means no contention (test harness).
+     *
+     * @var list<int>|null
      */
-    private mixed $contentionHandler = null;
+    private ?array $contentionTable = null;
 
     /**
      * Address traps: when PC reaches a key, the handler runs instead of the
@@ -144,13 +146,13 @@ final class Z80
     }
 
     /**
-     * Register the memory-contention hook.
+     * Supply the ULA's per-T-state contention-delay table.
      *
-     * @param callable(int):int $handler Given the T-state, returns stall cycles.
+     * @param list<int> $table
      */
-    public function setContentionHandler(callable $handler): void
+    public function setContentionTable(array $table): void
     {
-        $this->contentionHandler = $handler;
+        $this->contentionTable = $table;
     }
 
     /**
@@ -311,8 +313,8 @@ final class Z80
      */
     private function contend(int $addr): void
     {
-        if ($this->contentionHandler !== null && ($addr & 0xC000) === 0x4000) {
-            $this->tStates += ($this->contentionHandler)($this->tStates);
+        if ($this->contentionTable !== null && ($addr & 0xC000) === 0x4000) {
+            $this->tStates += $this->contentionTable[$this->tStates] ?? 0;
         }
     }
 

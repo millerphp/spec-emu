@@ -82,6 +82,16 @@ final class Ula
         return $this->contentionTable[$tState];
     }
 
+    /**
+     * The full per-T-state contention table, for the CPU to read directly.
+     *
+     * @return list<int>
+     */
+    public function contentionTable(): array
+    {
+        return $this->contentionTable;
+    }
+
     /** Read an I/O port. Even ports address the ULA (keyboard + EAR). */
     public function readPort(int $port): int
     {

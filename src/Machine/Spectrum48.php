@@ -62,7 +62,7 @@ final class Spectrum48
             fn (int $port): int => $this->ula->readPort($port),
             fn (int $port, int $value): null => $this->doWritePort($port, $value),
         );
-        $this->cpu->setContentionHandler(fn (int $t): int => $this->ula->contention($t));
+        $this->cpu->setContentionTable($this->ula->contentionTable());
     }
 
     public function loadRomFile(string $path): void
