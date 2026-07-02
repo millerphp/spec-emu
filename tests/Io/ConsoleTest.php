@@ -14,6 +14,19 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(Console::class)]
 final class ConsoleTest extends TestCase
 {
+    private function console(Spectrum48 $spectrum, mixed $output): Console
+    {
+        $renderer = new TextRenderer();
+
+        return new Console(
+            $spectrum,
+            fn (): string => $renderer->render($spectrum->memory, $spectrum->romFrameCounter()),
+            new RawTerminal(),
+            null,      // no audio in the headless test
+            $output,
+        );
+    }
+
     public function testHeadlessRunPaintsToTheAlternateScreen(): void
     {
         $spectrum = new Spectrum48();
@@ -22,8 +35,7 @@ final class ConsoleTest extends TestCase
         $output = fopen('php://memory', 'w+');
         self::assertIsResource($output);
 
-        $console = new Console($spectrum, new TextRenderer(), new RawTerminal(), $output);
-        $console->run(maxFrames: 3);
+        $this->console($spectrum, $output)->run(maxFrames: 3);
 
         rewind($output);
         $written = (string) stream_get_contents($output);
@@ -31,7 +43,7 @@ final class ConsoleTest extends TestCase
 
         self::assertStringContainsString("\e[?1049h", $written, 'entered the alternate screen');
         self::assertStringContainsString("\e[?1049l", $written, 'and restored it on exit');
-        self::assertStringContainsString('Ctrl-C to quit', $written);
+        self::assertStringContainsString('Ctrl-C', $written);
     }
 
     public function testMaxFramesStopsTheLoop(): void
@@ -42,8 +54,7 @@ final class ConsoleTest extends TestCase
 
         $output = fopen('php://memory', 'w+');
         self::assertIsResource($output);
-        (new Console($spectrum, new TextRenderer(), new RawTerminal(), $output))
-            ->run(maxFrames: 5);
+        $this->console($spectrum, $output)->run(maxFrames: 5);
         fclose($output);
 
         self::assertSame($before + 5, $spectrum->frames, 'ran exactly five frames');

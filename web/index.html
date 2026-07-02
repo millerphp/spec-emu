@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZX Spectrum — web harness</title>
+<style>
+  :root { color-scheme: dark; }
+  body {
+    margin: 0; min-height: 100vh; background: #111; color: #ddd;
+    font: 14px/1.5 system-ui, sans-serif;
+    display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 24px 12px;
+  }
+  h1 { font-size: 16px; font-weight: 600; margin: 0; letter-spacing: .04em; }
+  #screen {
+    /* 256x192 backing store, shown at 3x with a 4:3 shape and crisp pixels */
+    width: 768px; max-width: 96vw; aspect-ratio: 4 / 3; height: auto;
+    background: #000; border: 2px solid #333; border-radius: 4px;
+    image-rendering: pixelated;
+  }
+  #status { font-size: 13px; color: #9aa; min-height: 1.4em; }
+  #status.live { color: #7d7; }
+  #status.dead { color: #d77; }
+  .keys { font-size: 12px; color: #889; max-width: 768px; text-align: center; }
+  .keys b { color: #ccd; }
+  kbd {
+    background: #222; border: 1px solid #444; border-bottom-width: 2px;
+    border-radius: 3px; padding: 0 5px; font-family: ui-monospace, monospace; color: #ddd;
+  }
+</style>
+</head>
+<body>
+  <h1>ZX Spectrum — web harness</h1>
+  <canvas id="screen" width="256" height="192"></canvas>
+  <div id="status">Connecting…</div>
+  <p class="keys">
+    <b>Click the screen (or press a key) to enable sound.</b><br>
+    GLAZX: <kbd>1</kbd> one player, then <kbd>F</kbd> to start &nbsp;·&nbsp;
+    move <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>, fire <kbd>F</kbd> &nbsp;·&nbsp;
+    <kbd>N</kbd> pause, <kbd>M</kbd> exit.<br>
+    Keys map straight to the Spectrum matrix; arrows = CAPS SHIFT + 5/6/7/8.
+  </p>
+
+<script>
+(() => {
+  'use strict';
+
+  const WIDTH = 256, HEIGHT = 192, RATE = 44100;
+  const canvas = document.getElementById('screen');
+  const ctx = canvas.getContext('2d');
+  const statusEl = document.getElementById('status');
+  const image = ctx.createImageData(WIDTH, HEIGHT);
+
+  const setStatus = (text, cls) => { statusEl.textContent = text; statusEl.className = cls || ''; };
+
+  // --- Audio: queue PCM buffers back-to-back for gapless playback ----------
+  let audioCtx = null, nextTime = 0;
+  function ensureAudio() {
+    if (audioCtx) { if (audioCtx.state === 'suspended') audioCtx.resume(); return; }
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: RATE });
+    nextTime = 0;
+  }
+  function playPcm(int16) {
+    if (!audioCtx) return;
+    const n = int16.length;
+    if (n === 0) return;
+    const buf = audioCtx.createBuffer(1, n, RATE);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) ch[i] = int16[i] / 32768;
+    const src = audioCtx.createBufferSource();
+    src.buffer = buf;
+    src.connect(audioCtx.destination);
+    const now = audioCtx.currentTime;
+    if (nextTime < now) nextTime = now + 0.04; // small lead-in to absorb jitter
+    src.start(nextTime);
+    nextTime += n / RATE;
+  }
+
+  // --- WebSocket: same host/port that served this page ---------------------
+  let ws = null;
+  function connect() {
+    ws = new WebSocket(`ws://${location.host}/`);
+    ws.binaryType = 'arraybuffer';
+
+    ws.onopen = () => setStatus('Connected — playing.', 'live');
+    ws.onclose = () => { setStatus('Disconnected. Reconnecting…', 'dead'); setTimeout(connect, 1000); };
+    ws.onerror = () => setStatus('Connection error.', 'dead');
+
+    ws.onmessage = (e) => {
+      const type = new Uint8Array(e.data, 0, 1)[0];
+      if (type === 1) {                       // video: RGBA payload at offset 4
+        image.data.set(new Uint8ClampedArray(e.data, 4, WIDTH * HEIGHT * 4));
+        ctx.putImageData(image, 0, 0);
+      } else if (type === 2) {                 // audio: s16le mono at offset 4
+        playPcm(new Int16Array(e.data, 4));
+      }
+    };
+  }
+
+  // --- Input: real keydown / keyup straight to the server ------------------
+  const send = (msg) => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(msg); };
+
+  // Keys the emulator consumes — swallow their default (scrolling etc.).
+  const isGameKey = (code) =>
+    /^(Key[A-Z]|Digit[0-9]|Enter|Space|Arrow(Up|Down|Left|Right)|Shift(Left|Right)|Control(Left|Right)|AltLeft|Backspace)$/.test(code);
+
+  addEventListener('keydown', (e) => {
+    ensureAudio();
+    if (isGameKey(e.code)) e.preventDefault();
+    if (e.repeat) return;                      // hold state is tracked server-side
+    send('D ' + e.code);
+  });
+  addEventListener('keyup', (e) => {
+    if (isGameKey(e.code)) e.preventDefault();
+    send('U ' + e.code);
+  });
+  // Releasing focus should not leave keys stuck down.
+  addEventListener('blur', () => send('U AllKeys'));
+  canvas.addEventListener('mousedown', ensureAudio);
+
+  connect();
+})();
+</script>
+</body>
+</html>

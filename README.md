@@ -30,13 +30,17 @@ stood at the end of any article.
 ```bash
 composer install
 composer test                       # run the test suite
-./bin/spectrum --run                # LIVE interactive Spectrum — type BASIC! (Ctrl-C quits)
+./bin/spectrum --run                # LIVE interactive Spectrum — type BASIC, with sound! (Ctrl-C quits)
+./bin/spectrum --play=tapes/glazx48.tap  # PLAY the bundled game live in the terminal: graphics + beeper + keys
+./bin/spectrum-web --game=tapes/glazx48.tap  # PLAY in your BROWSER: pixel-perfect canvas + Web Audio + real key up/down
 ./bin/spectrum --type='P2+2\n'      # scripted: type PRINT 2+2 -> shows 4
 ./bin/spectrum --beep               # play a beeper tone (saves + plays a WAV)
+./bin/spectrum --tape=tapes/glazx48.tap --record=glazx.wav  # run the bundled game + hear it!
 ./bin/spectrum --tape=game.tap      # load a .TAP tape via LOAD "" and show it
 ./bin/spectrum --snapshot=game.sna  # load a .SNA snapshot (instant game state)
 ./bin/spectrum --boot               # boot and show the © 1982 screen once
 ./bin/spectrum --demo               # watch the Z80 core run a program (no ROM)
+./bin/spectrum --debug              # disassemble + trace a program (the debugger)
 ```
 
 `--run` renders BASIC as a crisp **32×24 grid of real characters** (each 8×8
@@ -105,13 +109,19 @@ BASIC) is documented there and in `roms/README.md`.
 8. Beeper & sound
 9. Tape I — `.TAP` loading (instant trap), the first game loads
 10. Tape II — `SAVE`/`LOAD` read-write, plus `.SNA` snapshots
-11. **Performance & the PHP 8.5 JIT** ← *you are here*
-12. Polish & finale — save states, debugger, packaging, a full game demo
+11. Performance & the PHP 8.5 JIT
+12. **Polish & finale — save states, a disassembler/debugger, wrap-up** ← *done!*
+
+**The 12-part series is complete** — from an empty directory to a cycle-exact
+ZX Spectrum that boots the real ROM, runs BASIC and games in the terminal,
+saves/loads, and disassembles itself. Bonus articles beyond this cover the
+authentic pulse-level tape, 128K/AY sound, and more.
 
 ## Project layout
 
 ```
-bin/spectrum              CLI entry point (--demo, --info)
+bin/spectrum              CLI entry point (--run, --play, --tape, --boot, --debug, …)
+bin/spectrum-web          Browser harness: WebSocket server streaming to web/index.html
 bin/z80test               Z80 conformance-test runner (prelim/zexdoc/zexall)
 src/Machine/Spectrum48    Wires the components together; the emulation loop
 src/Cpu/Z80               The Z80 CPU core (Articles 2–3)
@@ -124,9 +134,10 @@ src/Io/KeyboardMap        Host character → Spectrum keypress translation
 src/Io/Typist             Types text by driving the matrix over frames
 src/Io/RawTerminal        Raw non-blocking terminal input
 src/Io/InputPump          Per-frame live keystroke → matrix state machine
-src/Io/Console            The live interactive loop (Article 7)
+src/Io/Console            The live loop: keys in, screen out, real-time audio
 src/Sound/Beeper          Captures the port-0xFE speaker bit → PCM (Article 8)
 src/Sound/WavWriter       Writes PCM to a WAV file
+src/Sound/AudioPlayer     Streams PCM to the system audio in real time (pw-cat/paplay/aplay)
 src/Tape/TapeDeck         Parses a .TAP into blocks (Article 9)
 src/Tape/TapeLoader       Instant load by trapping the ROM's LD-BYTES
 src/Tape/TapeWriter       Builds .TAP bytes
@@ -134,6 +145,12 @@ src/Tape/TapeSaver        Instant SAVE by trapping the ROM's SA-BYTES (Article 1
 src/Tape/TapeRecorder     Collects SAVEd blocks → a .TAP
 src/Snapshot/SnaSnapshot  Load/save .SNA (48K) instant machine state
 bin/bench                 CPU speed benchmark vs a real Spectrum (Article 11)
+src/Debug/Disassembler    Z80 disassembler — bytes to mnemonics (Article 12)
+src/Debug/Debugger        Trace execution with disassembly + register state
+src/Web/WebSocketServer   Minimal RFC 6455 server (handshake + serves the page)
+src/Web/WebSocketConnection  Hand-rolled frame codec (mask/unmask, buffered reads)
+src/Web/BrowserKeymap     Browser KeyboardEvent.code → Spectrum key matrix labels
+web/index.html            Browser client: canvas video + Web Audio + key events
 tests/                    PHPUnit tests
 tests/Support/CpmHarness  Minimal CP/M host for the conformance ROMs
 tests/fixtures/z80/       prelim/zexdoc/zexall test programs

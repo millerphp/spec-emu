@@ -35,6 +35,14 @@ final class TerminalRenderer
 
     private const string HALF_BLOCK = "\u{2580}"; // ▀ upper half block
 
+    /**
+     * Downsample factors renderFit tries, largest picture first. Each divides
+     * 192 to an even pixel height, so half-blocks always pair cleanly.
+     *
+     * @var list<int>
+     */
+    private const array FIT_FACTORS = [1, 2, 3, 4, 6, 8];
+
     /** @var list<array{int,int,int}> RGB for palette indices 0-15. */
     private array $palette;
 
@@ -135,6 +143,29 @@ final class TerminalRenderer
     }
 
     /**
+     * Encode the full 256x192 display as raw RGBA8888 bytes (row-major, top row
+     * first, 4 bytes per pixel). This is what a real display drives — a browser
+     * canvas can blit it straight to an ImageData. 256*192*4 = 196,608 bytes.
+     */
+    public function frameRgba(Memory $memory, int $frameCounter = 0): string
+    {
+        // Precompute one RGBA quad per palette index (opaque).
+        $quad = [];
+        foreach ($this->palette as $index => [$r, $g, $b]) {
+            $quad[$index] = chr($r) . chr($g) . chr($b) . "\xFF";
+        }
+
+        $out = '';
+        foreach ($this->frameBuffer($memory, $frameCounter) as $row) {
+            foreach ($row as $pixel) {
+                $out .= $quad[$pixel];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
      * Render at half resolution: the 256x192 picture is downsampled 2:1 to
      * 128x96 pixels, then drawn as 128x48 half-block cells. It still uses
      * half-blocks, so the aspect ratio stays correct (4:3) — it just fits a
@@ -146,15 +177,27 @@ final class TerminalRenderer
     }
 
     /**
-     * Pick the correct-aspect view that fits the terminal: full-resolution
-     * half-blocks (256x96) when there is room both ways, otherwise the
-     * downsampled half-block view (128x48).
+     * Render the largest correct-aspect view that fits the terminal *both*
+     * ways. We try progressively coarser downsample factors (1 = full 256x96
+     * cells, 2 = 128x48, and so on) and take the first whose cell grid is no
+     * wider than $columns and no taller than $rows. Picking on width alone (the
+     * old behaviour) let a short-but-wide window clip the bottom off the
+     * picture, so height matters just as much here.
      */
     public function renderFit(Memory $memory, int $frameCounter, int $columns, int $rows): string
     {
-        return ($columns >= self::WIDTH && $rows >= self::HEIGHT >> 1)
-            ? $this->render($memory, $frameCounter)
-            : $this->renderScaled($memory, $frameCounter);
+        foreach (self::FIT_FACTORS as $factor) {
+            $cellCols = intdiv(self::WIDTH, $factor);
+            $cellRows = (intdiv(self::HEIGHT, $factor) & ~1) >> 1;
+            if ($cellCols <= $columns && $cellRows <= $rows) {
+                return $this->emitHalfBlocks($this->scaledFrameBuffer($memory, $frameCounter, $factor));
+            }
+        }
+
+        // Even the coarsest view is bigger than the terminal — draw it anyway.
+        $factor = self::FIT_FACTORS[array_key_last(self::FIT_FACTORS)];
+
+        return $this->emitHalfBlocks($this->scaledFrameBuffer($memory, $frameCounter, $factor));
     }
 
     /**
@@ -195,25 +238,45 @@ final class TerminalRenderer
     }
 
     /**
-     * Build a 96x128 palette-index grid by downsampling each 2x2 pixel block to
-     * one pixel. A 2x2 block sits inside one 8x8 attribute cell, so we take its
-     * colours and light the output pixel as ink if *any* of the four source
-     * pixels is set — which keeps thin strokes (like text) visible.
+     * Build the classic half-size grid (128x96 pixels) by downsampling 2x2
+     * blocks. Kept for {@see renderScaled}; it just asks for factor 2.
      *
      * @return list<list<int>>
      */
     private function downscaledFrameBuffer(Memory $memory, int $frameCounter): array
     {
+        return $this->scaledFrameBuffer($memory, $frameCounter, 2);
+    }
+
+    /**
+     * Downsample the display by an integer $factor into a half-block-ready
+     * pixel grid: the output is (256/factor) x (192/factor) pixels, and each
+     * output pixel is lit (drawn as ink) if *any* source pixel in its
+     * factor x factor block is set, so thin strokes survive shrinking. A cell
+     * ends up covering $factor pixels across and 2*$factor down, which keeps
+     * pixels square — the 4:3 shape holds at every factor. Factor 1 is the
+     * full-resolution image.
+     *
+     * @return list<list<int>>
+     */
+    private function scaledFrameBuffer(Memory $memory, int $frameCounter, int $factor): array
+    {
+        if ($factor <= 1) {
+            return $this->frameBuffer($memory, $frameCounter);
+        }
+
         $flashOn = ($frameCounter & 0x10) !== 0;
+        $outWidth  = intdiv(self::WIDTH, $factor);
+        $outHeight = intdiv(self::HEIGHT, $factor) & ~1; // even, so half-blocks pair
         $rows = [];
 
-        for ($oy = 0; $oy < self::HEIGHT >> 1; $oy++) {
-            $sy = $oy << 1;
+        for ($oy = 0; $oy < $outHeight; $oy++) {
+            $sy = $oy * $factor;
             $attrRow = self::ATTR_BASE + (($sy >> 3) << 5);
             $line = [];
 
-            for ($ox = 0; $ox < self::WIDTH >> 1; $ox++) {
-                $sx = $ox << 1;
+            for ($ox = 0; $ox < $outWidth; $ox++) {
+                $sx = $ox * $factor;
                 $attr = $memory->peek($attrRow + ($sx >> 3));
 
                 $ink = $attr & 0x07;
@@ -223,10 +286,15 @@ final class TerminalRenderer
                 }
                 $bright = ($attr & 0x40) ? 0x08 : 0x00;
 
-                $set = $this->pixelSet($memory, $sx, $sy)
-                    || $this->pixelSet($memory, $sx + 1, $sy)
-                    || $this->pixelSet($memory, $sx, $sy + 1)
-                    || $this->pixelSet($memory, $sx + 1, $sy + 1);
+                $set = false;
+                for ($dy = 0; $dy < $factor && !$set; $dy++) {
+                    for ($dx = 0; $dx < $factor; $dx++) {
+                        if ($this->pixelSet($memory, $sx + $dx, $sy + $dy)) {
+                            $set = true;
+                            break;
+                        }
+                    }
+                }
 
                 $line[] = ($set ? $ink : $paper) | $bright;
             }

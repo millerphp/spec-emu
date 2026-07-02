@@ -38,12 +38,15 @@ if (isset($options['help'])) {
       bin/spectrum --demo | --info
 
     Options:
-      --run        Live interactive Spectrum: real-time BASIC, type away (Ctrl-C quits)
+      --run        Live interactive Spectrum: real-time BASIC + sound (Ctrl-C quit, Ctrl-S/L state)
+      --play=FILE  Play a game live from a .tap/.sna: pixel display + real-time beeper + keys
+      --debug      Disassemble and trace a demo program (the debugger)
       --rom=PATH   Path to a 16 KB ROM image (default: roms/48.rom)
       --info       Load the ROM, print machine info, and exit
       --boot       Boot the ROM through the frame loop and show the screen
       --frames=N   Frames to run with --boot (default 200; 50 = one second)
       --tape=FILE  Load a .TAP tape via LOAD "" and show the screen
+      --record=WAV With --tape: capture the beeper audio to a WAV (and play it)
       --snapshot=F Load a .SNA snapshot (instant game state) and show the screen
       --type=TEXT  Boot, then type TEXT into BASIC and show the screen.
                    Use \n for ENTER, e.g. --type='P2+2\n'  (P = the PRINT keyword)
@@ -56,6 +59,22 @@ if (isset($options['help'])) {
     See ATTRIBUTION.md for ROM copyright and roms/README.md for where to get one.
 
     TXT);
+    exit(0);
+}
+
+// --- Article 12 deliverable: the debugger — disassemble and trace ----------
+if (isset($options['debug'])) {
+    // Trace the sum-1..10 program with real disassembly (no ROM needed).
+    $memory = new PhpArch\Spectrum\Memory\Memory();
+    foreach ([0x3E, 0x00, 0x06, 0x0A, 0x80, 0x10, 0xFD, 0x76] as $i => $byte) {
+        $memory->poke(0x8000 + $i, $byte);
+    }
+    $cpu = new PhpArch\Spectrum\Cpu\Z80($memory);
+    $cpu->reset();
+    $cpu->pc = 0x8000;
+
+    fwrite(STDOUT, "Tracing a program (sum 1..10) through the debugger:\n\n");
+    fwrite(STDOUT, (new PhpArch\Spectrum\Debug\Debugger($cpu, $memory))->trace(100));
     exit(0);
 }
 
@@ -199,10 +218,61 @@ if (isset($options['run'])) {
         $spectrum->runFrame();
     }
 
+    $text = new PhpArch\Spectrum\Video\TextRenderer();
     $console = new PhpArch\Spectrum\Io\Console(
         $spectrum,
-        new PhpArch\Spectrum\Video\TextRenderer(),
+        fn (): string => $text->render($spectrum->memory, $spectrum->romFrameCounter()),
         new PhpArch\Spectrum\Io\RawTerminal(),
+        new PhpArch\Spectrum\Sound\AudioPlayer(),
+        quicksavePath: __DIR__ . '/../snapshots/quicksave.sna',
+    );
+    $console->run();
+    exit(0);
+}
+
+// --- Bonus: play a game live — pixel display + real-time beeper + keyboard --
+if (isset($options['play'])) {
+    if (!is_string($options['play'])) {
+        fwrite(STDERR, "Usage: --play=FILE.tap|FILE.sna\n");
+        exit(1);
+    }
+    if (!stream_isatty(STDIN)) {
+        fwrite(STDERR, "Play mode needs an interactive terminal.\n");
+        exit(1);
+    }
+
+    $file = $options['play'];
+    try {
+        if (str_ends_with(strtolower($file), '.sna')) {
+            PhpArch\Spectrum\Snapshot\SnaSnapshot::load($spectrum, (string) file_get_contents($file));
+        } else {
+            $spectrum->insertTape(PhpArch\Spectrum\Tape\TapeDeck::fromFile($file));
+            for ($i = 0; $i < 150; $i++) {
+                $spectrum->runFrame();
+            }
+            (new PhpArch\Spectrum\Io\Typist($spectrum->keyboard, fn () => $spectrum->runFrame()))->type("j\"\"\n");
+            // Just enough for the loader to auto-run and paint its first screen;
+            // then we hand off to the live loop so any title tune plays *there*,
+            // in real time with audio, instead of racing past silently.
+            for ($i = 0; $i < 50; $i++) {
+                $spectrum->runFrame();
+            }
+        }
+    } catch (Throwable $e) {
+        fwrite(STDERR, "Error: {$e->getMessage()}\n");
+        exit(1);
+    }
+
+    $columns = (int) @exec('tput cols 2>/dev/null') ?: 128;
+    $lines   = (int) @exec('tput lines 2>/dev/null') ?: 50;
+    $rows = max(1, $lines - 2);
+
+    $console = new PhpArch\Spectrum\Io\Console(
+        $spectrum,
+        fn (): string => $spectrum->video->renderFit($spectrum->memory, $spectrum->romFrameCounter(), $columns, $rows),
+        new PhpArch\Spectrum\Io\RawTerminal(),
+        new PhpArch\Spectrum\Sound\AudioPlayer(),
+        quicksavePath: __DIR__ . '/../snapshots/quicksave.sna',
     );
     $console->run();
     exit(0);
@@ -273,12 +343,22 @@ if (isset($options['tape'])) {
         exit(1);
     }
 
+    // Optionally capture the beeper output to a WAV while the game runs.
+    $recordPath = is_string($options['record'] ?? null) ? $options['record'] : null;
+    $samples = [];
+    if ($recordPath !== null) {
+        $spectrum->captureAudio(function (array $frame) use (&$samples): void {
+            array_push($samples, ...$frame);
+        });
+    }
+
     for ($i = 0; $i < 150; $i++) {                 // boot to BASIC
         $spectrum->runFrame();
     }
     (new PhpArch\Spectrum\Io\Typist($spectrum->keyboard, fn () => $spectrum->runFrame()))
         ->type("j\"\"\n");                          // LOAD ""
-    for ($i = 0; $i < 300; $i++) {                 // let it load and start
+    $runFrames = $recordPath !== null ? 600 : 300; // record longer to catch the tune
+    for ($i = 0; $i < $runFrames; $i++) {
         $spectrum->runFrame();
     }
 
@@ -288,6 +368,19 @@ if (isset($options['tape'])) {
     fwrite(STDOUT, "\e[2J\e[H");
     fwrite(STDOUT, $spectrum->video->renderFit($spectrum->memory, $spectrum->romFrameCounter(), $columns, max(1, $lines - 2)));
     fwrite(STDOUT, sprintf("\nLoaded %s via LOAD \"\".\n", $options['tape']));
+
+    if ($recordPath !== null) {
+        PhpArch\Spectrum\Sound\WavWriter::write($recordPath, $samples);
+        fwrite(STDOUT, sprintf("Captured %.1fs of beeper audio to %s\n", count($samples) / 44100, $recordPath));
+        foreach (['paplay', 'pw-play', 'aplay', 'ffplay'] as $player) {
+            if (trim((string) @shell_exec("command -v {$player} 2>/dev/null")) !== '') {
+                fwrite(STDOUT, "Playing it with {$player}...\n");
+                $args = $player === 'ffplay' ? '-autoexit -nodisp -loglevel quiet ' : '';
+                @exec(sprintf('%s %s%s 2>/dev/null', $player, $args, escapeshellarg($recordPath)));
+                break;
+            }
+        }
+    }
     exit(0);
 }
 

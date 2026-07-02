@@ -1,0 +1,165 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/*
+ * Bonus: play in the browser.
+ *
+ * The same unchanged Spectrum48 core, driven at 50 Hz, with its I/O piped over
+ * a WebSocket instead of the terminal: full-resolution RGBA frames and PCM
+ * audio go down to a <canvas> + Web Audio, and real keydown/keyup come back up
+ * to the key matrix — so games get proper held keys, diagonals, and clean
+ * release, which a raw terminal simply cannot provide.
+ *
+ *   ./bin/spectrum-web --game=tapes/glazx48.tap        # then open the printed URL
+ *   ./bin/spectrum-web --game=game.sna --port=9000
+ */
+
+require __DIR__ . '/../vendor/autoload.php';
+
+use PhpArch\Spectrum\Io\Keyboard;
+use PhpArch\Spectrum\Io\Typist;
+use PhpArch\Spectrum\Machine\Spectrum48;
+use PhpArch\Spectrum\Snapshot\SnaSnapshot;
+use PhpArch\Spectrum\Tape\TapeDeck;
+use PhpArch\Spectrum\Web\BrowserKeymap;
+use PhpArch\Spectrum\Web\WebSocketConnection;
+use PhpArch\Spectrum\Web\WebSocketServer;
+
+$options = getopt('', ['game:', 'port::', 'host::', 'rom::']);
+
+$game = is_string($options['game'] ?? null) ? $options['game'] : null;
+if ($game === null || !is_file($game)) {
+    fwrite(STDERR, "Usage: bin/spectrum-web --game=FILE.tap|FILE.sna [--port=8080] [--host=127.0.0.1]\n");
+    exit(1);
+}
+$port = (int) ($options['port'] ?? 8080);
+$host = is_string($options['host'] ?? null) ? $options['host'] : '127.0.0.1';
+$romPath = is_string($options['rom'] ?? null) ? $options['rom'] : __DIR__ . '/../roms/48.rom';
+
+if (!is_file($romPath)) {
+    fwrite(STDERR, "Place a 16 KB ROM at {$romPath} — see roms/README.md.\n");
+    exit(1);
+}
+
+$html = (string) file_get_contents(__DIR__ . '/../web/index.html');
+
+try {
+    $server = new WebSocketServer($host, $port);
+} catch (Throwable $e) {
+    fwrite(STDERR, "Error: {$e->getMessage()}\n");
+    exit(1);
+}
+
+fwrite(STDOUT, "Spectrum web harness ready — open \e[1m{$server->url()}\e[0m in your browser.\n");
+fwrite(STDOUT, "Playing: {$game}   (Ctrl-C to stop)\n");
+
+while (true) {
+    $conn = $server->waitForClient($html);
+    fwrite(STDOUT, "Client connected.\n");
+    try {
+        runSession($conn, $game, $romPath);
+    } catch (Throwable $e) {
+        fwrite(STDERR, "Session error: {$e->getMessage()}\n");
+    }
+    $conn->close();
+    fwrite(STDOUT, "Client disconnected — waiting for the next one.\n");
+}
+
+/**
+ * Drive one browser session: fresh machine, load the game, then stream frames
+ * and audio while applying incoming key events, paced to 50 Hz by a wall clock.
+ */
+function runSession(WebSocketConnection $conn, string $game, string $romPath): void
+{
+    $spectrum = new Spectrum48();
+    $spectrum->loadRomFile($romPath);
+    $spectrum->reset();
+    loadGame($spectrum, $game);
+
+    $audioFrame = [];
+    $spectrum->captureAudio(function (array $samples) use (&$audioFrame): void {
+        $audioFrame = $samples;
+    });
+
+    $renderer = $spectrum->video;
+    $keyboard = $spectrum->keyboard;
+    $lastVideo = '';
+    $frameMicros = 20_000; // 1/50 s
+
+    while ($conn->isOpen()) {
+        $startedAt = hrtime(true);
+
+        foreach ($conn->pull() as $message) {
+            applyInput($keyboard, $message);
+        }
+
+        $audioFrame = [];
+        $spectrum->runFrame();
+
+        // Video: full 256x192 RGBA, prefixed with a 4-byte header (type 1) so
+        // the payload stays 4-byte aligned for the browser's typed-array views.
+        $video = $renderer->frameRgba($spectrum->memory, $spectrum->romFrameCounter());
+        if ($video !== $lastVideo) {
+            if (!$conn->sendBinary("\x01\x00\x00\x00" . $video)) {
+                break;
+            }
+            $lastVideo = $video;
+        }
+
+        // Audio: this frame's PCM (s16le mono @ 44.1 kHz), type 2.
+        if ($audioFrame !== []) {
+            $pcm = pack('v*', ...array_map(static fn (int $s): int => $s & 0xFFFF, $audioFrame));
+            if (!$conn->sendBinary("\x02\x00\x00\x00" . $pcm)) {
+                break;
+            }
+        }
+
+        $elapsed = (int) ((hrtime(true) - $startedAt) / 1_000);
+        if ($elapsed < $frameMicros) {
+            usleep($frameMicros - $elapsed);
+        }
+    }
+}
+
+/** Boot the ROM and load the game, leaving it on its first live screen. */
+function loadGame(Spectrum48 $spectrum, string $game): void
+{
+    if (str_ends_with(strtolower($game), '.sna')) {
+        SnaSnapshot::load($spectrum, (string) file_get_contents($game));
+        return;
+    }
+
+    $spectrum->insertTape(TapeDeck::fromFile($game));
+    for ($i = 0; $i < 150; $i++) {
+        $spectrum->runFrame();
+    }
+    (new Typist($spectrum->keyboard, static fn () => $spectrum->runFrame()))->type("j\"\"\n");
+    for ($i = 0; $i < 50; $i++) { // let the loader auto-run and paint its first screen
+        $spectrum->runFrame();
+    }
+}
+
+/** Apply one "D <code>" / "U <code>" key message to the matrix. */
+function applyInput(Keyboard $keyboard, string $message): void
+{
+    if (strlen($message) < 3 || $message[1] !== ' ') {
+        return;
+    }
+    $down = $message[0] === 'D';
+    $code = substr($message, 2);
+
+    if ($code === 'AllKeys') { // browser lost focus — clear any stuck keys
+        $keyboard->releaseAll();
+        return;
+    }
+
+    foreach (BrowserKeymap::labels($code) as $label) {
+        if ($down) {
+            $keyboard->press($label);
+        } else {
+            $keyboard->release($label);
+        }
+    }
+}

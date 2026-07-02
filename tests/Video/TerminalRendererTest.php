@@ -7,6 +7,7 @@ namespace PhpArch\Spectrum\Tests\Video;
 use PhpArch\Spectrum\Memory\Memory;
 use PhpArch\Spectrum\Video\TerminalRenderer;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(TerminalRenderer::class)]
@@ -113,6 +114,21 @@ final class TerminalRendererTest extends TestCase
         self::assertStringContainsString("\e[38;5;160m", (new TerminalRenderer())->renderScaled($memory));
     }
 
+    public function testFrameRgbaIsFullSizeAndColourAccurate(): void
+    {
+        $memory = new Memory();
+        $memory->poke(0x5800, 0x02 | (0x05 << 3)); // top-left cell: ink=red(2), paper=cyan(5)
+        $memory->poke(0x4000, 0x80);               // set the top-left pixel (ink)
+
+        $rgba = (new TerminalRenderer())->frameRgba($memory);
+
+        self::assertSame(256 * 192 * 4, strlen($rgba), 'full 256x192 RGBA');
+        // Pixel (0,0) is ink = red (215,0,0), opaque.
+        self::assertSame("\xD7\x00\x00\xFF", substr($rgba, 0, 4));
+        // Pixel (1,0) is paper = cyan (0,215,215).
+        self::assertSame("\x00\xD7\xD7\xFF", substr($rgba, 4, 4));
+    }
+
     public function testRenderFitChoosesByWidthAndHeight(): void
     {
         $renderer = new TerminalRenderer();
@@ -120,9 +136,38 @@ final class TerminalRendererTest extends TestCase
 
         // Wide and tall enough -> full-resolution 256x96.
         self::assertSame(96, substr_count($renderer->renderFit($memory, 0, 300, 100), "\n"));
-        // Too narrow -> downscaled 128x48.
-        self::assertSame(48, substr_count($renderer->renderFit($memory, 0, 120, 100), "\n"));
-        // Too short -> downscaled 128x48.
-        self::assertSame(48, substr_count($renderer->renderFit($memory, 0, 300, 40), "\n"));
+        // Room for the 128x48 half-size view but not full-res.
+        self::assertSame(48, substr_count($renderer->renderFit($memory, 0, 200, 100), "\n"));
+    }
+
+    /**
+     * The whole point of renderFit is that the picture never spills past the
+     * terminal — the old width-only choice let a short-but-wide window clip the
+     * bottom, and a narrow window clip the right. Assert both bounds hold and
+     * that a roomier terminal is used for a bigger picture.
+     *
+     * @return iterable<string, array{int, int}>
+     */
+    public static function terminalSizes(): iterable
+    {
+        yield 'huge'       => [640, 125];
+        yield 'full-res'   => [300, 100];
+        yield 'half-size'  => [213, 48];
+        yield 'zoomed-in'  => [192, 43]; // regressed here: used to emit 48 lines into 43 rows
+        yield 'narrow'     => [120, 100];
+        yield 'tiny'       => [80, 22];
+    }
+
+    #[DataProvider('terminalSizes')]
+    public function testRenderFitNeverExceedsTheTerminal(int $columns, int $rows): void
+    {
+        $render = (new TerminalRenderer())->renderFit(new Memory(), 0, $columns, $rows);
+
+        $lines = substr_count($render, "\n");
+        $firstLine = strstr($render, "\n", true);
+        $cells = is_string($firstLine) ? mb_substr_count($firstLine, "\u{2580}") : 0;
+
+        self::assertLessThanOrEqual($rows, $lines, 'render is no taller than the terminal');
+        self::assertLessThanOrEqual($columns, $cells, 'render is no wider than the terminal');
     }
 }

@@ -637,7 +637,7 @@ final class Z80
     {
         return match ($x) {
             0 => $this->rotateShift($y, $value),
-            2 => $value & ~(1 << $y),   // RES
+            2 => $value & (0xFF ^ (1 << $y)),   // RES (0xFF ^ bit, not ~bit — JIT-safe)
             3 => $value | (1 << $y),    // SET
             default => throw new \LogicException('unreachable'),
         };
@@ -1126,10 +1126,15 @@ final class Z80
         $total = $a + $value + $carry;
         $result = $total & 0xFF;
 
+        // Overflow: operands share a sign but the result flips it. The classic
+        // form is ~(a ^ value) & (a ^ result) & 0x80, but the raw ~ produces a
+        // full-width negative (~0 == -1) that the PHP tracing JIT can leak into
+        // $f unmasked. (a ^ value) ^ 0x80 has the identical bit 7 and stays in
+        // byte range, so it is correct under both the interpreter and the JIT.
         $this->f = $this->sz53[$result]
             | (($total & 0x100) ? self::FLAG_C : 0)
             | (((($a & 0x0F) + ($value & 0x0F) + $carry) & 0x10) ? self::FLAG_H : 0)
-            | ((~($a ^ $value) & ($a ^ $result) & 0x80) ? self::FLAG_PV : 0);
+            | (((($a ^ $value) ^ 0x80) & ($a ^ $result) & 0x80) ? self::FLAG_PV : 0);
 
         $this->a = $result;
     }
@@ -1238,7 +1243,7 @@ final class Z80
             | ($res16 === 0 ? self::FLAG_Z : 0)
             | (($res16 >> 8) & (self::FLAG_F3 | self::FLAG_F5))
             | (((($hl & 0x0FFF) + ($value & 0x0FFF) + $carry) & 0x1000) ? self::FLAG_H : 0)
-            | ((~($hl ^ $value) & ($hl ^ $res16) & 0x8000) ? self::FLAG_PV : 0)
+            | (((($hl ^ $value) ^ 0x8000) & ($hl ^ $res16) & 0x8000) ? self::FLAG_PV : 0) // ^0x8000, not ~ — JIT-safe
             | (($result & 0x10000) ? self::FLAG_C : 0);
 
         $this->setHl($res16);
@@ -1322,12 +1327,12 @@ final class Z80
             $this->add8($add, 0);
         }
 
-        $this->f = ($this->f & ~(self::FLAG_C | self::FLAG_PV)) | $carry | $this->parity[$this->a];
+        $this->f = ($this->f & (0xFF ^ (self::FLAG_C | self::FLAG_PV))) | $carry | $this->parity[$this->a];
     }
 
     private function cpl(): void
     {
-        $this->a = (~$this->a) & 0xFF;
+        $this->a = $this->a ^ 0xFF; // CPL: complement a byte (^0xFF, not ~ — JIT-safe)
         $this->f = ($this->f & (self::FLAG_S | self::FLAG_Z | self::FLAG_PV | self::FLAG_C))
             | self::FLAG_H | self::FLAG_N
             | ($this->a & (self::FLAG_F3 | self::FLAG_F5));

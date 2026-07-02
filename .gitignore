@@ -9,5 +9,8 @@ composer.lock
 /tapes/*
 !/tapes/.gitkeep
 !/tapes/README.md
+# GLAZX — a bundled MIT-licensed demo game (see tapes/README.md)
+!/tapes/glazx48.tap
+!/tapes/glazx48.LICENSE.txt
 /snapshots/*
 !/snapshots/.gitkeep
